@@ -59,8 +59,9 @@
   },
 
   "log": {
-    "_comment": "日志文件保留天数（autologin.log 与 keepalive.log 都按天轮转）",
-    "keep_days": 14
+    "_comment": "keep_days=按天轮转出来的旧日志保留几天；clear_every_days=每 N 天把 logs 目录里的日志整体清空一次（0=关闭。第一次启用只开始计时，不会立刻把现存日志抹掉）",
+    "keep_days": 14,
+    "clear_every_days": 3
   },
 
   "keepalive": {

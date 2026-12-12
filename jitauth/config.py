@@ -74,7 +74,8 @@ DEFAULTS: dict = {
         "quiet": False,
     },
     "log": {
-        "keep_days": 14,
+        "keep_days": 14,          # 按天轮转出来的旧日志保留几天
+        "clear_every_days": 3,    # 每 N 天把 logs 里的日志整体清空一次（0 = 关闭）
     },
     # ---- 保活 / 断线自动重连（登录之后一直盯着网络）----
     "keepalive": {

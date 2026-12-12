@@ -89,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.watch:
         watch_logger = get_logger(quiet=args.silent,
                                   keep_days=int(cfg["log"].get("keep_days", 14)),
-                                  filename="keepalive.log")
+                                  filename="keepalive.log",
+                                  clear_every_days=float(cfg["log"].get("clear_every_days", 0)))
         watch_logger.info("=" * 58)
         watch_logger.info("校园网保活看门狗启动（%s）", time.strftime("%Y-%m-%d %H:%M:%S"))
         watch_logger.info("运行环境：%s ｜ 工作目录：%s", sys.executable or "?", os.getcwd())
@@ -101,7 +102,8 @@ def main(argv: list[str] | None = None) -> int:
                                    use_tray=not args.no_tray)
 
     logger = get_logger(quiet=args.silent or bool(cfg["behavior"].get("quiet")),
-                        keep_days=int(cfg["log"].get("keep_days", 14)))
+                        keep_days=int(cfg["log"].get("keep_days", 14)),
+                        clear_every_days=float(cfg["log"].get("clear_every_days", 0)))
 
     started = time.time()
     logger.info("=" * 58)

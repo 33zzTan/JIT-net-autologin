@@ -144,6 +144,10 @@ run.bat --config 路径            使用指定配置文件
     "isp": "中国电信",                        // ← 改这里（电信/移动/联通/校园网）
     "password_enc": "dpapi:..."               // ← 设置窗口自动写；也可手写 "password": "明文"
   },
+  "log": {
+    "keep_days": 14,                          // 按天轮转出来的旧日志保留几天
+    "clear_every_days": 3                     // 每 3 天把 logs 里的日志整体清空一次（0=关闭）
+  },
   "keepalive": {
     "check_interval": 60,                     // 巡检间隔（也是心跳）
     "fail_threshold": 3,                      // 连续几次不通才判定断线
@@ -291,7 +295,7 @@ jitauth/
   wifi.py         WiFi 检测 / 连接 / 开关
   keepalive.py    保活引擎：探针、状态机、两级重登、退避限流
   tray.py         托盘图标（纯 ctypes）
-  logging_setup.py 日志（按天轮转）
+  logging_setup.py 日志（按天轮转 + 每 N 天整体清空）
 tests/            离线测试 + mock 门户
 tools/            fetch_vendor.py（可选依赖下载）
 docs/             设计文档
