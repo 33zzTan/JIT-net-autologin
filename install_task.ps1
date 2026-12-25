@@ -35,7 +35,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $AppDir   = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Batch    = Join-Path $AppDir 'run_silent.bat'
+$Batch    = Join-Path $AppDir 'tools\run_silent.bat'
 $Config   = Join-Path $AppDir 'config.json'
 $LogFile  = Join-Path $AppDir 'logs\autologin.log'
 $KeepLog  = Join-Path $AppDir 'logs\keepalive.log'

@@ -18,6 +18,7 @@
   python -m jitauth --browser       # 自动登录时显示浏览器窗口（默认就是可见窗口）
   python -m jitauth --no-login      # 只连 WiFi + 打开登录页，不自动填表
   python -m jitauth --diagnose      # 只抓取门户页面并保存，便于排查
+  python -m jitauth --doctor        # 我上不了网：校园网医生（诊断 + 确认后修复）
   python -m jitauth --verify-http-login  # 实测纯 HTTP 登录是否还能用（不开窗口）
   python -m jitauth --force         # 忽略"已联网"判断，强制登录一次
 """
@@ -33,6 +34,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from jitauth import browser as browser_mod  # type: ignore
     from jitauth import config as config_mod  # type: ignore
+    from jitauth import doctor_ui  # type: ignore
     from jitauth import keepalive  # type: ignore
     from jitauth import portal  # type: ignore
     from jitauth import setup_ui  # type: ignore
@@ -41,6 +43,7 @@ if __package__ in (None, ""):
 else:
     from . import browser as browser_mod
     from . import config as config_mod
+    from . import doctor_ui
     from . import keepalive
     from . import portal
     from . import setup_ui
@@ -55,20 +58,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-login", action="store_true", help="只连 WiFi + 打开登录页，不自动填表")
     parser.add_argument("--http-only", action="store_true", help="自动登录只用 HTTP 方式，不启动浏览器")
     parser.add_argument("--diagnose", action="store_true", help="抓取门户页面结构用于排查")
+    parser.add_argument("--doctor", action="store_true",
+                        help="我上不了网：校园网医生，检查并（经确认后）修复")
     parser.add_argument("--force", action="store_true", help="已联网也强制登录一次")
     parser.add_argument("--config", default=None, help="指定配置文件路径")
     parser.add_argument("--skip-wifi", action="store_true", help="跳过 WiFi 检查直接登录")
     parser.add_argument("--watch", action="store_true",
-                        help="常驻保活模式：一直盯着网络，掉线自动重连")
+                        help="常驻保活模式：一直盯着网络，掉线自动重连（未配置账号时先弹设置）")
     parser.add_argument("--no-tray", action="store_true",
                         help="保活模式下不显示托盘图标（纯后台）")
+    parser.add_argument("--show", action="store_true",
+                        help="和 --watch 一起用：启动后打开主界面；已经有实例时让它把主界面拿到前面")
     parser.add_argument("--status", action="store_true", help="查看保活运行状态后退出")
     parser.add_argument("--verify-http-login", action="store_true",
                         help="实测纯 HTTP 登录是否可用（不开浏览器窗口）")
     parser.add_argument("--setup", action="store_true",
                         help="账号设置向导（学号/密码/运营商），也可直接双击 run.bat")
     parser.add_argument("--console", action="store_true",
-                        help="设置向导用命令行问答，不弹窗口")
+                        help="设置向导 / 校园网医生用命令行问答，不弹窗口")
     return parser.parse_args(argv)
 
 
@@ -76,6 +83,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # 计划任务/批处理不方便传参时，可用环境变量指定配置
     cfg_path = args.config or os.environ.get("JIT_CONFIG") or None
+
+    # ---------- 校园网医生：一次性诊断，不碰原来的保活循环 ----------
+    if args.doctor:
+        return doctor_ui.run_doctor(cfg_path, force_console=args.console)
 
     # ---------- 只查状态：不碰网络、秒回 ----------
     if args.status:
@@ -94,12 +105,26 @@ def main(argv: list[str] | None = None) -> int:
         watch_logger.info("=" * 58)
         watch_logger.info("校园网保活看门狗启动（%s）", time.strftime("%Y-%m-%d %H:%M:%S"))
         watch_logger.info("运行环境：%s ｜ 工作目录：%s", sys.executable or "?", os.getcwd())
+        if setup_reason and not args.silent:
+            # 双击 run.bat / 启动保活.bat 进来时：先弹账号设置，保存完直接接着跑保活，
+            # 用户不需要再点第二个文件。--silent 留给开机任务，没配置就不弹窗。
+            watch_logger.info("账号还没配置好（%s），先打开设置向导；保存后直接启动保活", setup_reason)
+            rc = setup_ui.run_setup(cfg_path, force_console=args.console)
+            if rc != 0:
+                watch_logger.warning("设置向导被取消，保活没有启动")
+                return 1
+            cfg = config_mod.load(cfg_path)
+            setup_reason = config_mod.setup_reason(cfg)
+            if setup_reason:
+                watch_logger.error("设置仍未完成（%s），保活没有启动", setup_reason)
+                return 2
+            watch_logger.info("账号配置完成，继续启动保活（托盘图标会出现在右下角）")
         if setup_reason:
             watch_logger.warning("账号还没配置好（%s）；本次只做心跳保活，不会自动重登。"
                                  "请运行 run.bat 或 python -m jitauth --setup", setup_reason)
             cfg.setdefault("keepalive", {}).setdefault("relogin", {})["enabled"] = False
         return keepalive.run_watch(cfg, watch_logger, config_path=cfg.get("_path"),
-                                   use_tray=not args.no_tray)
+                                   use_tray=not args.no_tray, show_home=args.show)
 
     logger = get_logger(quiet=args.silent or bool(cfg["behavior"].get("quiet")),
                         keep_days=int(cfg["log"].get("keep_days", 14)),

@@ -10,7 +10,9 @@ pystray / pywin32 都要额外安装，违背了这个原则，所以这里直�
 ----
 * 托盘图标按状态变色：绿=在线，橙=疑似断线/异常，红=重连失败，灰=已暂停
 * 悬停提示显示当前状态、运行时长、重登次数
-* 右键菜单：立即检测 / 暂停或恢复 / 打开日志 / 打开配置目录 / 退出
+* 左键单击：打开主界面（状态、检测、暂停/恢复、账号、医生、日志等都在里面）
+* 右键菜单：只保留常用几项（打开主界面 / 医生 / 检测 / 暂停恢复 / 退出）
+* 「我上不了网…（诊断）」打开校园网医生（只在你点它时才运行）
 * 断线、重连成功、账号错误等事件用系统气泡通知
 
 线程模型
@@ -27,10 +29,14 @@ import ctypes
 import ctypes.wintypes as wt
 import os
 import threading
+import time
+
+from .home_ui import HomeWindow
 
 WM_DESTROY = 0x0002
 WM_CLOSE = 0x0010
 WM_COMMAND = 0x0111
+WM_QUIT = 0x0012
 WM_TIMER = 0x0113
 WM_NULL = 0x0000
 WM_USER = 0x0400
@@ -38,6 +44,9 @@ WM_TRAYICON = WM_USER + 1
 WM_LBUTTONUP = 0x0202
 WM_LBUTTONDBLCLK = 0x0203
 WM_RBUTTONUP = 0x0205
+WM_CONTEXTMENU = 0x007B
+NIN_SELECT = 0x0400
+NIN_KEYSELECT = 0x0401
 
 NIM_ADD = 0
 NIM_MODIFY = 1
@@ -80,6 +89,8 @@ ID_FOLDER = 1004
 ID_CONFIG = 1005
 ID_QUIT = 1006
 ID_ACCOUNT = 1007
+ID_DOCTOR = 1008
+ID_HOME = 1009
 
 TIMER_ID = 1
 TIMER_MS = 2000
@@ -94,6 +105,36 @@ STATE_STYLE = {
     "DEGRADED": ((234, 67, 53), "异常"),
     "PAUSED": ((120, 124, 128), "已暂停"),
 }
+
+
+def menu_entries(snapshot: dict | None) -> list[tuple[int | None, str]]:
+    """右键菜单只留几个最常用选项；完整功能在左键打开的主界面里。"""
+    paused = bool((snapshot or {}).get("paused"))
+    return [
+        (ID_HOME, "打开主界面"),
+        (ID_DOCTOR, "我上不了网…（诊断）"),
+        (None, ""),
+        (ID_CHECK, "立即检测 / 重连"),
+        (ID_PAUSE, "恢复保活" if paused else "暂停保活 30 分钟"),
+        (None, ""),
+        (ID_QUIT, "退出保活"),
+    ]
+
+
+def show_existing_home(timeout: float = 2.0) -> bool:
+    """双击 run.bat 时保活已在跑：给已有托盘窗口发一个“打开主界面”的消息。"""
+    try:
+        user32, _shell32, _kernel32 = _load_api()
+    except Exception:  # noqa: BLE001
+        return False
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        hwnd = user32.FindWindowW(CLASS_NAME, None)
+        if hwnd and user32.PostMessageW(hwnd, WM_TRAYICON, 0, WM_LBUTTONUP):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
 
 
 class TrayUnavailable(RuntimeError):
@@ -163,11 +204,15 @@ def _load_api():
     ]
     user32.DestroyWindow.argtypes = [wt.HWND]
     user32.GetMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT]
+    user32.PeekMessageW.restype = wt.BOOL
+    user32.PeekMessageW.argtypes = [ctypes.POINTER(wt.MSG), wt.HWND, wt.UINT, wt.UINT, wt.UINT]
     user32.TranslateMessage.argtypes = [ctypes.POINTER(wt.MSG)]
     user32.DispatchMessageW.restype = ctypes.c_ssize_t
     user32.DispatchMessageW.argtypes = [ctypes.POINTER(wt.MSG)]
     user32.PostQuitMessage.argtypes = [ctypes.c_int]
     user32.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user32.FindWindowW.argtypes = [wt.LPCWSTR, wt.LPCWSTR]
+    user32.FindWindowW.restype = wt.HWND
     user32.LoadIconW.restype = wt.HICON
     user32.LoadIconW.argtypes = [wt.HINSTANCE, wt.LPCWSTR]
     user32.LoadImageW.restype = wt.HANDLE
@@ -194,15 +239,16 @@ def _load_api():
 
 
 class TrayApp:
-    """托盘图标 + 右键菜单。``run()`` 会阻塞直到用户点"退出"。"""
+    """托盘图标 + 左键主界面 + 右键菜单。``run()`` 会阻塞直到用户点"退出"。"""
 
     def __init__(self, engine, logger, *, log_path: str, config_path: str,
-                 app_dir: str) -> None:
+                 app_dir: str, show_home: bool = False) -> None:
         self.engine = engine
         self.logger = logger
         self.log_path = log_path
         self.config_path = config_path
         self.app_dir = app_dir
+        self._show_home_on_start = bool(show_home)
 
         self._user32, self._shell32, self._kernel32 = _load_api()
         self._hwnd = None
@@ -213,6 +259,9 @@ class TrayApp:
         self._wndproc = None
         self._last_state = ""
         self._last_tip = ""
+        self._last_menu_closed = 0.0
+        self._home = None
+        self._tk_root = None
 
     # ---------------- 图标 ---------------- #
     def _icon_path(self, state: str) -> str:
@@ -307,25 +356,13 @@ class TrayApp:
     # ---------------- 菜单 ---------------- #
     def _show_menu(self) -> None:
         snap = self.engine.snapshot()
-        paused = bool(snap.get("paused"))
-        minutes = float(snap.get("uptime_seconds") or 0) / 60
-        status_line = (f"状态：{snap.get('status_text')}　运行 {minutes:.0f} 分钟　"
-                       f"重登 {snap.get('relogin_success_total', 0)} 次")
-
         menu = self._user32.CreatePopupMenu()
         try:
-            self._user32.AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, status_line)
-            self._user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            self._user32.AppendMenuW(menu, MF_STRING, ID_CHECK, "立即检测 / 重连")
-            self._user32.AppendMenuW(menu, MF_STRING, ID_PAUSE,
-                                     "恢复保活" if paused else "暂停保活 30 分钟")
-            self._user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            self._user32.AppendMenuW(menu, MF_STRING, ID_ACCOUNT, "账号设置…")
-            self._user32.AppendMenuW(menu, MF_STRING, ID_LOG, "打开日志")
-            self._user32.AppendMenuW(menu, MF_STRING, ID_CONFIG, "打开配置文件")
-            self._user32.AppendMenuW(menu, MF_STRING, ID_FOLDER, "打开程序目录")
-            self._user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
-            self._user32.AppendMenuW(menu, MF_STRING, ID_QUIT, "退出保活")
+            for command, label in menu_entries(snap):
+                if command is None:
+                    self._user32.AppendMenuW(menu, MF_SEPARATOR, 0, None)
+                else:
+                    self._user32.AppendMenuW(menu, MF_STRING, command, label)
 
             point = wt.POINT()
             self._user32.GetCursorPos(ctypes.byref(point))
@@ -339,10 +376,15 @@ class TrayApp:
                 self._on_command(int(cmd))
         finally:
             self._user32.DestroyMenu(menu)
+            self._last_menu_closed = time.monotonic()
 
     def _on_command(self, cmd: int) -> None:
         if cmd == ID_CHECK:
             self.engine.request("check")
+        elif cmd == ID_HOME:
+            self._open_home()
+        elif cmd == ID_DOCTOR:
+            self._open_doctor()
         elif cmd == ID_PAUSE:
             if self.engine.snapshot().get("paused"):
                 self.engine.request("resume")
@@ -355,10 +397,25 @@ class TrayApp:
                       ID_CONFIG: self.config_path}[cmd]
             self._open(target)
         elif cmd == ID_QUIT:
-            self.logger.info("用户从托盘菜单退出保活")
-            self.engine.request("stop")
-            self._quit.set()
+            self._quit_all("托盘菜单")
+
+    def _quit_all(self, source: str) -> None:
+        """主界面和托盘菜单共用的退出动作。"""
+        self.logger.info("用户从%s退出保活", source)
+        self.engine.request("stop")
+        self._quit.set()
+        if self._hwnd:
             self._user32.PostMessageW(self._hwnd, WM_CLOSE, 0, 0)
+
+    def _open_home(self) -> None:
+        if self._home is None:
+            # 没有 tkinter / 主界面起不来时，退回原来的右键菜单，至少还能操作。
+            self._show_menu()
+            return
+        try:
+            self._home.show()
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("打开主界面失败：%s", exc)
 
     def _open_setup(self) -> None:
         """打开账号设置窗口。
@@ -370,12 +427,29 @@ class TrayApp:
         import sys
 
         exe = sys.executable or "pythonw.exe"
+        cmd = [exe, "-m", "jitauth", "--setup"]
+        if self.config_path:
+            cmd.extend(["--config", str(self.config_path)])
         try:
-            subprocess.Popen([exe, "-m", "jitauth", "--setup"],
-                             cwd=self.app_dir, close_fds=True)
+            subprocess.Popen(cmd, cwd=self.app_dir, close_fds=True)
             self.logger.info("已打开账号设置窗口")
         except Exception as exc:  # noqa: BLE001
             self.logger.warning("打开账号设置窗口失败：%s", exc)
+
+    def _open_doctor(self) -> None:
+        """打开校园网医生窗口（独立子进程；不阻塞托盘消息循环）。"""
+        import subprocess
+        import sys
+
+        exe = sys.executable or "pythonw.exe"
+        cmd = [exe, "-m", "jitauth", "--doctor"]
+        if self.config_path:
+            cmd.extend(["--config", str(self.config_path)])
+        try:
+            subprocess.Popen(cmd, cwd=self.app_dir, close_fds=True)
+            self.logger.info("已打开校园网医生窗口")
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("打开校园网医生窗口失败：%s", exc)
 
     @staticmethod
     def _open(path: str) -> None:
@@ -385,13 +459,19 @@ class TrayApp:
             pass
 
     # ---------------- 消息循环 ---------------- #
+    def _handle_tray_event(self, event: int) -> None:
+        """左键进主界面；右键只开几个常用项（兼容 v3/v4 几种通知码）。"""
+        if event in (WM_LBUTTONUP, WM_LBUTTONDBLCLK, NIN_SELECT, NIN_KEYSELECT):
+            self._open_home()
+        elif event in (WM_RBUTTONUP, WM_CONTEXTMENU):
+            if time.monotonic() - self._last_menu_closed < 0.4:
+                return
+            self._show_menu()
+
     def _wnd_proc(self, hwnd, msg, wparam, lparam):
         if msg == WM_TRAYICON:
             event = int(lparam) & 0xFFFF
-            if event in (WM_RBUTTONUP, WM_LBUTTONUP):
-                self._show_menu()
-            elif event == WM_LBUTTONDBLCLK:
-                self._open(self.log_path)
+            self._handle_tray_event(event)
             return 0
         if msg == WM_TIMER:
             self._refresh()
@@ -405,6 +485,13 @@ class TrayApp:
             self._user32.DestroyWindow(hwnd)
             return 0
         if msg == WM_DESTROY:
+            self._quit.set()
+            self._hwnd = None
+            if self._tk_root is not None:
+                try:
+                    self._tk_root.quit()
+                except Exception:  # noqa: BLE001
+                    pass
             self._user32.PostQuitMessage(0)
             return 0
         return self._user32.DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -428,16 +515,65 @@ class TrayApp:
         if not self._hwnd:
             raise TrayUnavailable(f"CreateWindowExW 失败（错误码 {ctypes.get_last_error()}）")
 
+        # 主界面和托盘共用主线程：这里建 Tk root，但不立刻显示。
+        try:
+            import tkinter as tk
+            self._tk_root = tk.Tk()
+            self._tk_root.withdraw()
+            self._home = HomeWindow(
+                self._tk_root, self.engine, self.logger,
+                log_path=self.log_path, config_path=self.config_path, app_dir=self.app_dir,
+                open_doctor=self._open_doctor, open_setup=self._open_setup,
+                open_path=self._open, on_quit=lambda: self._quit_all("主界面"),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("主界面不可用（%s），继续只用托盘菜单", exc)
+            self._home = None
+            if self._tk_root is not None:
+                try:
+                    self._tk_root.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._tk_root = None
+
         self._add_icon()
         self._user32.SetTimer(self._hwnd, TIMER_ID, TIMER_MS, None)
         self._refresh()
-        self.logger.info("托盘图标已就绪（右键可查看状态/暂停/退出）")
+        self.logger.info("托盘图标已就绪（左键打开主界面，右键打开菜单）")
+        if self._show_home_on_start and self._home is not None:
+            self._home.show()
 
-        msg = wt.MSG()
-        while self._user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            self._user32.TranslateMessage(ctypes.byref(msg))
-            self._user32.DispatchMessageW(ctypes.byref(msg))
-        self._remove_icon()
+        try:
+            if self._tk_root is not None:
+                # Tk 自己的 Windows notifier 会取这个线程的全部窗口消息（包括托盘的
+                # 自定义消息和 WM_TIMER）；WM_DESTROY 里调用 root.quit() 结束 mainloop。
+                # 不要手动 root.update()——绘制/主题回调要交给 Tk 自己的事件循环调度。
+                self._tk_root.mainloop()
+            else:
+                msg = wt.MSG()
+                while self._user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                    self._user32.TranslateMessage(ctypes.byref(msg))
+                    self._user32.DispatchMessageW(ctypes.byref(msg))
+        finally:
+            if self._hwnd:
+                self._remove_icon()
+                try:
+                    self._user32.DestroyWindow(self._hwnd)
+                except Exception:  # noqa: BLE001
+                    pass
+                self._hwnd = None
+            if self._home is not None:
+                try:
+                    self._home.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+            elif self._tk_root is not None:
+                try:
+                    self._tk_root.destroy()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._tk_root = None
+            self._home = None
         return 0
 
     def stop(self) -> None:

@@ -82,72 +82,123 @@ def _run_gui(cfg: dict, cfg_path: str | None) -> int:
     account = cfg.get("account") or {}
     state = {"saved": False}
 
+    bg = "#eef4f8"
+    fg = "#243447"
+    muted = "#687b90"
+    accent = "#2563eb"
+
     root = tk.Tk()
     root.title(TITLE)
     root.resizable(False, False)
+    root.configure(bg=bg)
+    root.withdraw()
     try:
         root.tk.call("tk", "scaling", 1.15)
     except Exception:  # noqa: BLE001
         pass
 
-    body = ttk.Frame(root, padding=16)
-    body.grid(row=0, column=0, sticky="nsew")
+    style = ttk.Style(root)
+    try:
+        style.theme_use("clam")
+    except Exception:  # noqa: BLE001
+        pass
+    style.configure("Setup.TFrame", background=bg)
+    style.configure("Title.TLabel", background=bg, foreground=fg,
+                    font=("Microsoft YaHei UI", 20, "bold"))
+    style.configure("Subtitle.TLabel", background=bg, foreground=muted,
+                    font=("Microsoft YaHei UI", 10))
+    style.configure("Field.TLabel", background=bg, foreground=fg,
+                    font=("Microsoft YaHei UI", 11))
+    style.configure("Hint.TLabel", background=bg, foreground=muted,
+                    font=("Microsoft YaHei UI", 9))
+    style.configure("Status.TLabel", background=bg, foreground="#555",
+                    font=("Microsoft YaHei UI", 10))
+    style.configure("Store.TLabelframe", background=bg, bordercolor="#cfdae5",
+                    relief="solid", padding=12)
+    style.configure("Store.TLabelframe.Label", background=bg, foreground=fg,
+                    font=("Microsoft YaHei UI", 10, "bold"))
+    style.configure("Store.TRadiobutton", background=bg, foreground=fg,
+                    font=("Microsoft YaHei UI", 10))
+    style.configure("Setup.TCheckbutton", background=bg, foreground=fg,
+                    font=("Microsoft YaHei UI", 10))
+    style.configure("Primary.TButton", font=("Microsoft YaHei UI", 11, "bold"),
+                    padding=(18, 9), background=accent, foreground="white")
+    style.map("Primary.TButton", background=[("active", "#1d4ed8")])
+    style.configure("Soft.TButton", font=("Microsoft YaHei UI", 10), padding=(14, 9))
+
+    body = ttk.Frame(root, padding=(30, 24), style="Setup.TFrame")
+    body.pack(fill="both", expand=True)
     body.columnconfigure(1, weight=1)
 
+    ttk.Label(body, text="校园网自动登录", style="Title.TLabel").grid(
+        row=0, column=0, columnspan=3, sticky="w")
+    ttk.Label(body, text="填好学号、密码和运营商，保存后直接进入托盘保活。",
+              style="Subtitle.TLabel").grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 18))
+
     # ---- 学号 ----
-    ttk.Label(body, text="学号 / 账号").grid(row=0, column=0, sticky="w", padx=(0, 10), pady=8)
+    ttk.Label(body, text="学号 / 账号", style="Field.TLabel").grid(
+        row=2, column=0, sticky="w", padx=(0, 14), pady=10)
     var_user = tk.StringVar(value=str(account.get("username") or ""))
-    entry_user = ttk.Entry(body, textvariable=var_user, width=26)
-    entry_user.grid(row=0, column=1, columnspan=2, sticky="we", pady=8)
+    entry_user = ttk.Entry(body, textvariable=var_user, width=32,
+                           font=("Microsoft YaHei UI", 12))
+    entry_user.grid(row=2, column=1, columnspan=2, sticky="we", pady=10, ipady=4)
 
     # ---- 密码 ----
-    ttk.Label(body, text="密码").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=8)
+    ttk.Label(body, text="密码", style="Field.TLabel").grid(
+        row=3, column=0, sticky="w", padx=(0, 14), pady=10)
     var_pass = tk.StringVar(value=str(account.get("password") or ""))
-    entry_pass = ttk.Entry(body, textvariable=var_pass, width=26, show="•")
-    entry_pass.grid(row=1, column=1, sticky="we", pady=8)
+    entry_pass = ttk.Entry(body, textvariable=var_pass, width=32, show="•",
+                           font=("Microsoft YaHei UI", 12))
+    entry_pass.grid(row=3, column=1, sticky="we", pady=10, ipady=4)
 
     var_show = tk.BooleanVar(value=False)
-    ttk.Checkbutton(body, text="显示", variable=var_show,
+    ttk.Checkbutton(body, text="显示密码", variable=var_show, style="Setup.TCheckbutton",
                     command=lambda: entry_pass.config(show="" if var_show.get() else "•")
-                    ).grid(row=1, column=2, sticky="w", padx=(8, 0))
+                    ).grid(row=3, column=2, sticky="w", padx=(10, 0))
 
     # ---- 运营商 ----
-    ttk.Label(body, text="运营商").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=8)
+    ttk.Label(body, text="运营商", style="Field.TLabel").grid(
+        row=4, column=0, sticky="w", padx=(0, 14), pady=10)
     var_isp = tk.StringVar(value=str(account.get("isp") or ""))
     combo_isp = ttk.Combobox(body, textvariable=var_isp, values=ISP_CHOICES,
-                             state="readonly", width=24)
-    combo_isp.grid(row=2, column=1, columnspan=2, sticky="we", pady=8)
-    combo_isp.set("")  # 必须自己选，不给默认值
-
-    ttk.Label(body, text="选错套餐会上不了网", foreground="#888").grid(
-        row=3, column=0, columnspan=3, sticky="w", pady=(0, 6))
+                             state="readonly", width=30,
+                             font=("Microsoft YaHei UI", 12))
+    combo_isp.grid(row=4, column=1, columnspan=2, sticky="we", pady=10, ipady=3)
+    # 第一次为空，必须自己选；编辑已有账号时显示当前运营商。
+    combo_isp.set(str(account.get("isp") or ""))
+    ttk.Label(body, text="选错运营商会上不了网；请选择和平时浏览器认证时一样的那个。",
+              style="Hint.TLabel").grid(row=5, column=0, columnspan=3, sticky="w", pady=(0, 12))
 
     # ---- 密码保存方式 ----
     var_store = tk.StringVar(value="dpapi" if secret.available() else "plain")
     if secret.available():
-        store_box = ttk.LabelFrame(body, text="密码保存方式", padding=8)
-        store_box.grid(row=4, column=0, columnspan=3, sticky="we", pady=(4, 0))
+        store_box = ttk.LabelFrame(body, text="密码保存方式", padding=12,
+                                   style="Store.TLabelframe")
+        store_box.grid(row=6, column=0, columnspan=3, sticky="we", pady=(2, 10))
         ttk.Radiobutton(store_box, text="加密保存（推荐，只有这台电脑能解开）",
-                        value="dpapi", variable=var_store).grid(row=0, column=0, sticky="w", padx=4)
+                        value="dpapi", variable=var_store,
+                        style="Store.TRadiobutton").grid(row=0, column=0, sticky="w", padx=4, pady=2)
         ttk.Radiobutton(store_box, text="明文保存（方便手动改 config.json）",
-                        value="plain", variable=var_store).grid(row=1, column=0, sticky="w", padx=4)
+                        value="plain", variable=var_store,
+                        style="Store.TRadiobutton").grid(row=1, column=0, sticky="w", padx=4, pady=2)
     else:
         var_store.set("plain")
 
     # ---- 状态 ----
-    var_status = tk.StringVar(value="填好之后点「保存」；想先验证可以点「测试登录」")
-    label_status = ttk.Label(body, textvariable=var_status, foreground="#555", wraplength=380)
-    label_status.grid(row=5, column=0, columnspan=3, sticky="w", pady=(10, 2))
+    var_status = tk.StringVar(value="填好之后点「保存」；想先验证可以点「测试登录」。")
+    label_status = ttk.Label(body, textvariable=var_status, style="Status.TLabel",
+                             wraplength=560, justify="left")
+    label_status.grid(row=7, column=0, columnspan=3, sticky="w", pady=(10, 4))
 
-    buttons = ttk.Frame(body)
-    buttons.grid(row=6, column=0, columnspan=3, sticky="e", pady=(6, 0))
+    buttons = ttk.Frame(body, style="Setup.TFrame")
+    buttons.grid(row=8, column=0, columnspan=3, sticky="e", pady=(10, 0))
 
-    btn_test = ttk.Button(buttons, text="测试登录")
-    btn_test.grid(row=0, column=0, padx=6)
-    btn_cancel = ttk.Button(buttons, text="取消", command=root.destroy)
-    btn_cancel.grid(row=0, column=1, padx=6)
-    btn_save = ttk.Button(buttons, text="保存", command=lambda: on_save())
-    btn_save.grid(row=0, column=2, padx=6)
+    btn_test = ttk.Button(buttons, text="测试登录", style="Soft.TButton")
+    btn_test.grid(row=0, column=0, padx=(0, 8))
+    btn_cancel = ttk.Button(buttons, text="取消", command=root.destroy, style="Soft.TButton")
+    btn_cancel.grid(row=0, column=1, padx=8)
+    btn_save = ttk.Button(buttons, text="保存", command=lambda: on_save(), style="Primary.TButton")
+    btn_save.grid(row=0, column=2, padx=(8, 0))
 
     def set_status(text: str, color: str = "#555") -> None:
         var_status.set(text)
@@ -235,10 +286,16 @@ def _run_gui(cfg: dict, cfg_path: str | None) -> int:
     entry_user.focus_set()
     root.bind("<Return>", lambda _e: on_save())
     root.bind("<Escape>", lambda _e: root.destroy())
-    _center(root)
+
+    root.update_idletasks()
+    width = max(680, root.winfo_reqwidth())
+    height = max(600, root.winfo_reqheight())
+    x = (root.winfo_screenwidth() - width) // 2
+    y = (root.winfo_screenheight() - height) // 3
+    root.geometry(f"{width}x{height}+{x}+{y}")
+    root.deiconify()
     root.mainloop()
     return 0 if state["saved"] else 1
-
 
 def _center(window) -> None:
     try:

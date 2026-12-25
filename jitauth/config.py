@@ -109,6 +109,12 @@ DEFAULTS: dict = {
             "fatal_hold": 21600,
         },
     },
+    # ---- 校园网医生（一次性故障诊断 Agent）----
+    "doctor": {
+        "max_repair_actions": 3,       # 一次诊断最多做几个会改网络状态的动作
+        "time_budget_seconds": 120,    # 一轮诊断最多花多少秒
+        "save_cases": True,            # 把本地病历写到 logs/doctor-cases.jsonl
+    },
 }
 
 

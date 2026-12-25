@@ -97,5 +97,12 @@
       "flap_hold": 1800,
       "fatal_hold": 21600
     }
+  },
+
+  "doctor": {
+    "_comment": "校园网医生（托盘「我上不了网…」/ --doctor）。max_repair_actions=一次诊断最多几个会改网络的动作；time_budget_seconds=超时停手；save_cases=把本地病历写到 logs/doctor-cases.jsonl",
+    "max_repair_actions": 3,
+    "time_budget_seconds": 120,
+    "save_cases": true
   }
 }

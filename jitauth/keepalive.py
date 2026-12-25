@@ -1083,11 +1083,21 @@ def _pid_alive(pid: Any) -> bool:
 # 常驻入口
 # --------------------------------------------------------------------------- #
 def run_watch(cfg: dict, logger, *, config_path: str | None = None,
-              use_tray: bool = True) -> int:
+              use_tray: bool = True, show_home: bool = False) -> int:
     """``python -m jitauth --watch`` 的实现：拉起引擎 + 托盘，阻塞到退出。"""
     lock = SingleInstance()
     if not lock.acquire():
         logger.info("已经有一个保活实例在运行，本进程直接退出（不会重复登录）")
+        if show_home:
+            try:
+                from .tray import show_existing_home
+
+                if show_existing_home():
+                    logger.info("已通知正在运行的实例打开主界面")
+                else:
+                    logger.info("没有找到正在运行实例的托盘窗口（可能是无界面模式）")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("通知已有实例打开主界面失败：%s", exc)
         return 0
 
     engine = KeepAliveEngine(cfg, logger, config_path=config_path or cfg.get("_path"))
@@ -1105,6 +1115,7 @@ def run_watch(cfg: dict, logger, *, config_path: str | None = None,
                 log_path=os.path.join(LOG_DIR, "keepalive.log"),
                 config_path=str(engine.config_path or ""),
                 app_dir=APP_DIR,
+                show_home=show_home,
             )
             engine.set_notifier(tray.notify)
             _install_signal_handlers(engine, tray)
