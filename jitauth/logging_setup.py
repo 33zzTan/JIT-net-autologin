@@ -15,8 +15,7 @@ import os
 import sys
 import time
 
-APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOG_DIR = os.path.join(APP_DIR, "logs")
+from .paths import APP_DIR, LOG_DIR
 
 _LOGGER_NAME = "jitauth"
 

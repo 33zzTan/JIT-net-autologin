@@ -365,6 +365,13 @@ class SingleInstance:
             return None
 
 
+def instance_mutex_name() -> str:
+    """单实例互斥体名；JIT_MUTEX_SUFFIX 仅供自动化测试并行隔离使用。"""
+    suffix = str(os.environ.get("JIT_MUTEX_SUFFIX") or "").strip()
+    base = "JITAUTH-Campus-KeepAlive"
+    return f"{base}-{suffix}" if suffix else base
+
+
 # --------------------------------------------------------------------------- #
 # 引擎
 # --------------------------------------------------------------------------- #
@@ -1030,7 +1037,7 @@ def format_status(state: dict) -> str:
     if not state:
         return ("还没有保活记录（看门狗可能从未启动过）。\n"
                 "启动方式：powershell -ExecutionPolicy Bypass -File install_task.ps1")
-    running = SingleInstance.is_running()
+    running = SingleInstance.is_running(instance_mutex_name())
     pid = state.get("pid")
     alive = _pid_alive(pid) if pid else False
     if running is False and not alive:
@@ -1085,7 +1092,7 @@ def _pid_alive(pid: Any) -> bool:
 def run_watch(cfg: dict, logger, *, config_path: str | None = None,
               use_tray: bool = True, show_home: bool = False) -> int:
     """``python -m jitauth --watch`` 的实现：拉起引擎 + 托盘，阻塞到退出。"""
-    lock = SingleInstance()
+    lock = SingleInstance(instance_mutex_name())
     if not lock.acquire():
         logger.info("已经有一个保活实例在运行，本进程直接退出（不会重复登录）")
         if show_home:

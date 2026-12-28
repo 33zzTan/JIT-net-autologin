@@ -18,9 +18,10 @@ import json
 import os
 
 from . import secret
+from .paths import APP_DIR
 
 PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))       # .../jitauth
-PROJECT_DIR = os.path.dirname(PACKAGE_DIR)                     # 项目根目录
+PROJECT_DIR = APP_DIR                                          # 源码根目录 / 安装目录
 CONFIG_PATH = os.path.join(PROJECT_DIR, "config.json")
 EXAMPLE_PATH = os.path.join(PROJECT_DIR, "config.example.json")
 

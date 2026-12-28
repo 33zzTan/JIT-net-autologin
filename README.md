@@ -5,7 +5,7 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 开机自动连上校园网并完成 Portal 认证；**登录之后继续盯着，掉线自动重连**。
-现在还有托盘主界面、校园网故障诊断 Agent，以及双击 `run.bat` 直接进入保活并打开主界面。
+现在还有托盘主界面、校园网故障诊断 Agent，以及双击即用的 Windows 安装包（不用装 Python）。
 
 > **适用范围**：本版本仅用于**金陵科技学院（金科）**校园网连接（`JIT-Stu` / `10.50.0.10`），
 > 暂不支持其他学校使用，后续会做相关适配更新。
@@ -46,23 +46,50 @@ WiFi 名和门户地址已按金科写死，**你唯一要填的是学号、密�
 - **病历记忆 + 离线评测**：从旧病历里找相似病例；24 个故障场景可对照跑规则和 LLM 决策
 - **密码加密保存**：Windows DPAPI，密文只有本机本用户能解开
 - **托盘图标 + 主界面**：左键打开主界面（状态、立即检测、暂停/恢复、账号设置、校园网医生、日志/配置/目录、退出），右键只保留几个常用项
+- **Windows 安装包**：内置 Python 运行时和全部依赖，双击安装、自动创建快捷方式、带卸载；可选登录后自动托盘保活
+- **匿名自检数据**：一条 `--collect-data` 参数就能跑完 24 个离线场景并写出可分享 JSON，方便同学用 AI 帮忙做兼容性测试
 - **纯标准库**：除可选的 Selenium 兜底外没有任何第三方依赖（托盘用 ctypes 手写）
 
 ---
 
 ## 快速开始
 
-### 1. 准备
+### 方式 A：下载安装包（推荐，不用装 Python）
+
+适合自己直接用，或者发给同学。
+
+1. 打开 [Releases](https://github.com/33zzTan/JIT-net-autologin/releases/latest)，下载 `JITNetAutoLogin-Setup.exe`。
+2. 双击安装。默认装到当前用户目录（`%LOCALAPPDATA%\Programs\JITNetAutoLogin`），不需要管理员权限；安装时可以勾选桌面快捷方式和“登录 Windows 后自动在托盘保活”。
+3. 首次启动会弹出账号设置窗口，填好学号、密码和运营商，保存后进入托盘保活并打开主界面。
+4. 卸载：Windows 设置 → 应用 → 金科校园网自动登录 → 卸载，或开始菜单里的卸载项。卸载会清掉本机的 `config.json`、`logs/`、`browser-profile/` 和缓存。
+
+安装包已经内置 Python 3.10 运行时和全部依赖（tkinter、托盘、医生、评测），**电脑上不需要装 Python**。
+
+> 安装程序还没有商业代码签名，Windows 可能弹出“已保护你的电脑 / 未知发布者”。请先核对 Release 页面里的 SHA256，再点“更多信息 → 仍要运行”。不要为了安装关闭 Defender 或 SmartScreen。
+
+安装后对应的程序是 `JITNetAutoLogin.exe`，命令行的参数和源码版 `python -m jitauth` 一致：
+
+```cmd
+JITNetAutoLogin.exe                               双击 / 不带参数：打开主界面并托盘保活
+JITNetAutoLogin.exe --setup                      打开账号设置
+JITNetAutoLogin.exe --doctor                     打开校园网医生
+JITNetAutoLogin.exe --watch --silent             后台保活、不开主界面（开机快捷方式用这个）
+JITNetAutoLogin.exe --collect-data 输出.json      离线自检并生成可分享的匿名 JSON
+```
+
+### 方式 B：源码运行（需要 Python 3.10+）
+
+#### 1. 准备
 
 - Windows 10 / 11
 - Python 3.10 或更高（安装时勾选 **Add Python to PATH**）
 - 先手动连一次校园网 WiFi，让系统记住密码（之后程序用系统已保存的配置连接）
 
-### 2. 下载并运行
+#### 2. 下载并运行
 
 ```cmd
-git clone https://github.com/<your-name>/campus-net-autologin.git
-cd campus-net-autologin
+git clone https://github.com/33zzTan/JIT-net-autologin.git
+cd JIT-net-autologin
 run.bat
 ```
 
@@ -97,7 +124,7 @@ run.bat
 
 想手动排查或只用命令行时，再用下面的带参数入口（例如 `run.bat --watch`、`run.bat --doctor`）。
 
-### 3. 注册开机自启 + 保活
+#### 3. 注册开机自启 + 保活
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install_task.ps1
@@ -119,6 +146,15 @@ powershell -ExecutionPolicy Bypass -File install_task.ps1 -Status          # 看
 powershell -ExecutionPolicy Bypass -File install_task.ps1 -Diagnose        # 环境自检
 powershell -ExecutionPolicy Bypass -File install_task.ps1 -Remove          # 全部卸载
 ```
+
+### 让同学的 AI 跑一份数据
+
+把 [给同学电脑 AI 的分享提示词](https://github.com/33zzTan/JIT-net-autologin/blob/main/docs/share-prompt.md) 里的整段提示词发给同学电脑上的 AI（Claude Code / Cursor / Codex / 其他能执行 PowerShell 的 AI）。AI 只会做三件事：下载安装包 → 静默安装到当前用户目录（**不启用开机自启**）→ 运行 `--collect-data` 生成一份匿名 JSON 并汇报。
+
+- 数据流程**不读取** `config.json` / `logs/` / 浏览器资料，**不联网、不登录、不调用模型**；
+- 报告只包含系统版本、tkinter 自检和 24 个虚构场景的规则基线结果；
+- 安装包未签名，提示词要求 AI 遇到 SmartScreen 时必须停下让本人确认；不要把密码、配置、日志或浏览器资料发出去；
+- 如果 GitHub 下载不方便，可以直接把安装包发给同学，并告诉 AI“使用本机已有的安装包文件”，提示词里写了对应分支。
 
 ---
 
@@ -143,7 +179,10 @@ run.bat --http-only              只用 HTTP 登录，不启动浏览器
 run.bat --force                  已联网也强制登录一次
 run.bat --skip-wifi              跳过 WiFi 检查
 run.bat --config 路径            使用指定配置文件
+run.bat --collect-data 路径      离线自检并生成可分享匿名 JSON（不读配置、不联网、不登录）
 ```
+
+安装包版把上面的 `run.bat` 换成 `JITNetAutoLogin.exe` 即可；计划任务脚本 `install_task.ps1` 只用于源码版，安装包版的开机保活由安装程序里的“登录后自动在托盘保活”选项负责。
 
 ---
 
@@ -352,6 +391,18 @@ Windows 的 `netsh wlan show networks` 需要定位权限：设置 → 隐私和
 **Q：不想让它常驻？**
 `install_task.ps1 -NoWatchdog` 重新注册，或者托盘右键「退出保活」+ `Stop-ScheduledTask -TaskName JIT-Campus-KeepAlive`。
 
+**Q：电脑没装 Python 能用吗？**
+用「方式 A」的安装包；已经内置 Python 运行时和全部依赖，不需要另装 Python。源码方式仍然需要 Python 3.10+。
+
+**Q：安装包提示“已保护你的电脑 / 未知发布者”？**
+安装程序目前没有商业代码签名，Windows SmartScreen 对新程序可能会有这个提示。先在 Release 页面核对 `JITNetAutoLogin-Setup.exe` 的 SHA256，确认一致后点「更多信息 → 仍要运行」。不要为此关闭 Defender 或 SmartScreen，也不要运行从陌生来源转发的安装包。
+
+**Q：安装包版怎么取消开机自启？**
+安装时取消勾选“登录 Windows 后自动在托盘保活”；之后也可以在文件资源管理器地址栏输入 `shell:startup`，删除「金科校园网自动登录（后台保活）」快捷方式。卸载时会自动删除这个启动项。
+
+**Q：安装包版的配置和日志在哪？**
+默认在安装目录 `%LOCALAPPDATA%\Programs\JITNetAutoLogin` 下：`config.json`、`logs\`、`browser-profile\`。主界面「打开程序目录」可以直接打开。卸载会删除这些本机数据，想保留配置请先备份 `config.json`。
+
 **Q：重连会不会弹浏览器窗口？**
 会。金科门户的登录页是 JS 渲染的，原始 HTML 里没有 `<form>`，纯 HTTP 提交不了
 （2026-11-13 实测 12 次全部失败），所以默认 `relogin.engine = "auto"`：
@@ -375,6 +426,7 @@ python tests\test_doctor.py
 python tests\test_launch.py
 python tests\test_home_ui.py
 python tests\test_llm_doctor.py
+python tests\test_packaging.py
 ```
 
 `tests/test_keepalive.py` 会起一个本地 mock 门户（`tests/mock_portal.py`），
@@ -393,6 +445,9 @@ python tests\test_llm_doctor.py
 `tests/test_llm_doctor.py` 测试 LLM 决策层（本机假 OpenAI 服务，不发真实请求）、白名单拦截、
 失败回退、recheck 只读循环、病历检索和 24 场景规则基线。
 
+`tests/test_packaging.py` 测试打包后的数据目录、默认启动参数、exe 子进程命令、`--collect-data`
+匿名报告、错误路径脱敏，以及安装包/卸载/开机启动配置是否存在。
+
 可选依赖：只有 `browser.engine = "selenium"` 时才需要 Selenium。缺了不影响主路径，
 要装的话：
 
@@ -400,12 +455,29 @@ python tests\test_llm_doctor.py
 python tools\fetch_vendor.py
 ```
 
+### 打包 Windows 安装包
+
+需要 Python 3.10+、PyInstaller 6.x 和 Inno Setup 6.3+（本机用 PyInstaller 6.22.3 + Inno Setup 6.7.3 验证）。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_installer.ps1
+```
+
+脚本先跑离线测试，再用 PyInstaller 生成 `dist\JITNetAutoLogin\`，最后用 Inno Setup 生成
+`dist\installer\JITNetAutoLogin-Setup.exe` 并打印 SHA256。加 `-SkipTests` 可跳过测试；
+`JIT_BUILD_PYTHON` / `INNO_SETUP_ISCC` 可指定 Python 和 ISCC 的完整路径。
+
+安装包是**按当前用户安装**（`%LOCALAPPDATA%\Programs\JITNetAutoLogin`），不需要管理员权限；
+exe 运行时的配置和日志写在 exe 所在目录，不再依赖源码目录或 `run.bat`。安装时默认勾选
+“桌面快捷方式”和“登录后自动托盘保活”；清除这两个勾选即可只安装不常驻。
+
 ### 目录结构
 
 ```
 run.bat           唯一双击入口：必要时先弹设置 → 进入托盘保活并弹出主界面
 jitauth/
   __main__.py     入口：命令行参数、主流程
+  paths.py        数据目录：源码运行用项目根，打包后用 exe 安装目录
   config.py       配置加载 / 保存 / 校验
   secret.py       DPAPI 密码加解密
   setup_ui.py     设置向导（tkinter + 控制台兜底）
@@ -419,12 +491,14 @@ jitauth/
   doctor_llm.py   LLM 决策层：OpenAI 兼容客户端、严格 JSON 校验、白名单与统计
   doctor_memory.py 旧病历相似度检索（纯本地）
   doctor_eval.py  24 场景离线对照评测（规则 / LLM）
+  collect.py      --collect-data：离线自检 + 匿名 JSON 数据报告
   home_ui.py      左键托盘图标打开的主界面（状态卡片 + 全部操作）
   tray.py         托盘图标（纯 ctypes）
   logging_setup.py 日志（按天轮转 + 每 N 天整体清空）
 tests/            离线测试 + mock 门户
-tools/            fetch_vendor.py（可选依赖下载）、run_silent.bat（计划任务内部用）
-docs/             设计文档
+packaging/        PyInstaller 入口/spec/图标/版本信息 + Inno Setup 安装脚本
+tools/            fetch_vendor.py、run_silent.bat、build_installer.ps1（打包安装包）
+docs/             设计文档、share-prompt.md（给同学电脑 AI 的分享提示词）
 ```
 
 ---

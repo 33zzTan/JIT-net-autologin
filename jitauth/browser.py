@@ -34,7 +34,8 @@ import time
 import urllib.parse
 import urllib.request
 
-APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from .paths import APP_DIR
+
 VENDOR_DIR = os.path.join(APP_DIR, "vendor")
 
 #: 依次尝试的远程调试端口（第一个没被占用、且能起来就用它）

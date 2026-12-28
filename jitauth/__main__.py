@@ -33,6 +33,7 @@ import time
 if __package__ in (None, ""):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from jitauth import browser as browser_mod  # type: ignore
+    from jitauth import collect as collect_mod  # type: ignore
     from jitauth import config as config_mod  # type: ignore
     from jitauth import doctor_ui  # type: ignore
     from jitauth import keepalive  # type: ignore
@@ -42,6 +43,7 @@ if __package__ in (None, ""):
     from jitauth.logging_setup import LOG_DIR, get_logger  # type: ignore
 else:
     from . import browser as browser_mod
+    from . import collect as collect_mod
     from . import config as config_mod
     from . import doctor_ui
     from . import keepalive
@@ -69,6 +71,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="保活模式下不显示托盘图标（纯后台）")
     parser.add_argument("--show", action="store_true",
                         help="和 --watch 一起用：启动后打开主界面；已经有实例时让它把主界面拿到前面")
+    parser.add_argument("--collect-data", metavar="JSON_PATH", default=None,
+                        help="离线自检并生成可分享的 JSON 报告（不读配置、不联网、不登录、不调用模型）")
     parser.add_argument("--status", action="store_true", help="查看保活运行状态后退出")
     parser.add_argument("--verify-http-login", action="store_true",
                         help="实测纯 HTTP 登录是否可用（不开浏览器窗口）")
@@ -79,10 +83,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+DEFAULT_LAUNCH_ARGS = ("--watch", "--show")
+
+
+def default_launch_args(argv: list[str] | None = None) -> list[str]:
+    """双击 exe / 不带参数时，等同于双击 run.bat：进入托盘保活并打开主界面。"""
+    items = list(argv or [])
+    return items if items else list(DEFAULT_LAUNCH_ARGS)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # 计划任务/批处理不方便传参时，可用环境变量指定配置
     cfg_path = args.config or os.environ.get("JIT_CONFIG") or None
+
+    # ---------- 离线自检 / 生成可分享数据：最早处理，不读配置、不碰网络 ----------
+    if args.collect_data:
+        return collect_mod.run_collect_data(args.collect_data)
 
     # ---------- 校园网医生：一次性诊断，不碰原来的保活循环 ----------
     if args.doctor:

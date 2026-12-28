@@ -28,6 +28,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import os
+import sys
 import threading
 import time
 
@@ -135,6 +136,17 @@ def show_existing_home(timeout: float = 2.0) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
+
+
+def child_command(*args: str, frozen: bool | None = None,
+                  executable: str | None = None) -> list[str]:
+    """打开账号设置 / 医生时用的子进程命令；打包后直接复用 exe，不再找 python。"""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    exe = executable or sys.executable or "pythonw.exe"
+    if frozen:
+        return [exe, *args]
+    return [exe, "-m", "jitauth", *args]
 
 
 class TrayUnavailable(RuntimeError):
@@ -424,10 +436,8 @@ class TrayApp:
         而且设置完保存 config.json 后，保活引擎靠 mtime 变化自动热加载，不用重启。
         """
         import subprocess
-        import sys
 
-        exe = sys.executable or "pythonw.exe"
-        cmd = [exe, "-m", "jitauth", "--setup"]
+        cmd = child_command("--setup")
         if self.config_path:
             cmd.extend(["--config", str(self.config_path)])
         try:
@@ -439,10 +449,8 @@ class TrayApp:
     def _open_doctor(self) -> None:
         """打开校园网医生窗口（独立子进程；不阻塞托盘消息循环）。"""
         import subprocess
-        import sys
 
-        exe = sys.executable or "pythonw.exe"
-        cmd = [exe, "-m", "jitauth", "--doctor"]
+        cmd = child_command("--doctor")
         if self.config_path:
             cmd.extend(["--config", str(self.config_path)])
         try:
