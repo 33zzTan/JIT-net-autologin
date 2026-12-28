@@ -47,6 +47,7 @@ OUTCOME_LABELS = {
 
 ACTION_WIFI = "wifi_reconnect"
 ACTION_RELOGIN = "relogin"
+ACTION_RECHECK = "recheck"
 
 #: 诊断里只保存状态快照的这些字段，不把整份快照 / 账号配置带进报告。
 SNAPSHOT_KEYS = (
@@ -210,6 +211,7 @@ class Assessment:
     terminal: bool = False
     outcome: str = ""
     summary: str = ""
+    llm: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -221,6 +223,7 @@ class Assessment:
             "action_detail": self.action_detail,
             "needs_confirm": self.needs_confirm,
             "summary": self.summary,
+            "llm": self.llm,
             "hypotheses": [asdict(h) for h in self.hypotheses],
             "evidence": asdict(self.evidence),
         }
@@ -374,6 +377,8 @@ class Doctor:
         now_fn: Callable[[], float] = time.time,
         case_path: str | None = None,
         guard_path: str | None = None,
+        llm_planner: Any | None = None,
+        memory: Any | None = None,
     ) -> None:
         self.cfg = cfg
         self.logger = logger or _NullLogger()
@@ -388,6 +393,24 @@ class Doctor:
         self.settings = _doctor_settings(cfg)
         self.case_path = case_path if case_path is not None else os.path.join(LOG_DIR, "doctor-cases.jsonl")
         self.guard_path = guard_path if guard_path is not None else os.path.join(LOG_DIR, "doctor-guard.json")
+        if llm_planner is not None:
+            self.llm_planner = llm_planner
+        else:
+            try:
+                from .doctor_llm import LLMPlanner
+                self.llm_planner = LLMPlanner(cfg, self.logger)
+            except Exception as exc:  # noqa: BLE001
+                self.logger.debug("LLM 决策层初始化失败，按纯规则运行：%s", exc)
+                self.llm_planner = None
+        if memory is not None:
+            self.memory = memory
+        else:
+            try:
+                from .doctor_memory import DoctorMemory
+                self.memory = DoctorMemory(self.case_path) if self.case_path else None
+            except Exception as exc:  # noqa: BLE001
+                self.logger.debug("病历检索初始化失败：%s", exc)
+                self.memory = None
 
     # ---------------- 工具（默认真实实现，测试可替换） ---------------- #
     def _probe(self) -> keepalive.ProbeResult:
@@ -523,6 +546,153 @@ class Doctor:
         if age > limit or age < -300:
             return {}, True
         return data, False
+
+    # ---------------- 可选 LLM 决策层（模型只提议，规则负责校验/兜底） ----------------
+    def _allowed_llm_actions(self, assessment: Assessment) -> list[str]:
+        """只有规则允许改网络或规则说“没辙/要转人工”时，才请模型一起拿主意。"""
+        if not assessment.terminal and assessment.action == ACTION_WIFI:
+            return [ACTION_WIFI, ACTION_RECHECK, "wait", "stop"]
+        if not assessment.terminal and assessment.action == ACTION_RELOGIN:
+            return [ACTION_RELOGIN, ACTION_RECHECK, "wait", "open_settings", "stop"]
+        if assessment.terminal and assessment.outcome == OUTCOME_ESCALATE:
+            return [ACTION_RECHECK, "wait", "open_settings", "stop"]
+        return []
+
+    def _llm_context(self, assessment: Assessment, answers: dict[str, str],
+                     attempted: list[str], similar_cases: list[dict]) -> dict[str, Any]:
+        from .doctor_llm import CAUSE_TITLES
+
+        ev = assessment.evidence
+        snap = ev.snapshot or {}
+        context: dict[str, Any] = {
+            "goal": "判断上不了网的根因，并从 allowed_actions 中选一个下一步；不要直接执行动作",
+            "evidence": {
+                "target_ssid": ev.target_ssid,
+                "current_ssid": ev.current_ssid,
+                "wifi_ok": ev.wifi_ok,
+                "probe_online": ev.probe_online,
+                "probe_summary": _short(ev.probe_summary, 200),
+                "portal_state": ev.portal_state,
+                "portal_detail": _short(ev.portal_detail, 200),
+                "snapshot_state": str(snap.get("state") or ""),
+                "paused": bool(snap.get("paused")),
+                "paused_reason": _short(snap.get("paused_reason"), 140),
+                "flap_hold_until": str(snap.get("flap_hold_until") or ""),
+                "relogins_last_hour": snap.get("relogins_last_hour") or 0,
+                "last_error": _short(snap.get("last_error"), 200),
+                "log_flags": list(ev.log_flags),
+                "symptoms": dict(answers),
+            },
+            "rule_assessment": {
+                "hypotheses": [
+                    {"code": h.code, "title": h.title, "confidence": h.confidence,
+                     "reason": _short(h.reason, 200)}
+                    for h in assessment.hypotheses[:3]
+                ],
+                "recommended_action": assessment.action,
+                "outcome": assessment.outcome,
+                "terminal": assessment.terminal,
+                "summary": _short(assessment.summary, 300),
+            },
+            "attempted_actions": list(attempted),
+            "allowed_causes": list(CAUSE_TITLES.keys()),
+            "similar_cases": [
+                {"case_id": str(c.get("case_id") or ""),
+                 "when": str(c.get("when") or ""),
+                 "cause": str(c.get("cause") or ""),
+                 "cause_title": str(c.get("cause_title") or ""),
+                 "outcome": str(c.get("outcome") or ""),
+                 "actions": list(c.get("actions") or []),
+                 "summary": _short(c.get("summary"), 200),
+                 "similarity": c.get("similarity", 0)}
+                for c in similar_cases[:3]
+            ],
+            "note": "会改网络的动作最终仍须用户确认；模型只负责从 allowed_actions 里选下一步。",
+        }
+        return redact_data(context, self.cfg)
+
+    def _apply_llm_decision(self, base: Assessment, decision: Any,
+                            info: dict[str, Any]) -> Assessment:
+        from .doctor_llm import CAUSE_TITLES
+
+        title = CAUSE_TITLES.get(decision.cause, decision.cause)
+        conf = "高" if float(decision.confidence) >= 0.75 else (
+            "中" if float(decision.confidence) >= 0.45 else "低")
+        llm_hyp = Hypothesis(
+            code=decision.cause, title=title, confidence=conf,
+            reason=decision.explanation,
+            evidence=list(decision.evidence_used)[:3],
+        )
+        hypotheses = [llm_hyp] + [h for h in base.hypotheses if h.code != decision.cause]
+        action = str(decision.next_action)
+
+        if action == ACTION_RECHECK:
+            return Assessment(
+                evidence=base.evidence, hypotheses=hypotheses, headline=title,
+                action=ACTION_RECHECK, action_label="再检查一次现场（只读）",
+                action_detail="按模型建议重新读取 WiFi、门户和外网探针，不改任何设置。",
+                needs_confirm=False, terminal=False, outcome="", summary="", llm=info,
+            )
+        if action in (ACTION_WIFI, ACTION_RELOGIN):
+            if action == ACTION_WIFI:
+                label = "重连 WiFi"
+                detail = "模型建议先重连校园网 WiFi；确认后才会执行。"
+            else:
+                label = "重新登录校园网"
+                detail = "模型建议重新登录（可能把手机上的认证挤下线）；确认后才会执行。"
+            return Assessment(
+                evidence=base.evidence, hypotheses=hypotheses, headline=title,
+                action=action, action_label=label, action_detail=detail,
+                needs_confirm=True, terminal=False, outcome="", summary="", llm=info,
+            )
+
+        outcome = {"wait": OUTCOME_WAIT, "open_settings": OUTCOME_OPEN_SETTINGS,
+                   "stop": OUTCOME_ESCALATE}.get(action, OUTCOME_ESCALATE)
+        summary = "模型判断：" + (decision.explanation or "没有给出解释。")
+        if decision.missing_info:
+            summary += " 想补充的信息：" + "；".join(decision.missing_info[:3])
+        return Assessment(
+            evidence=base.evidence, hypotheses=hypotheses, headline=title,
+            terminal=True, outcome=outcome, summary=summary, llm=info,
+        )
+
+    def _maybe_llm_decide(self, assessment: Assessment, answers: dict[str, str],
+                          attempted: list[str]) -> tuple[Assessment, dict[str, Any] | None,
+                                                          list[dict[str, Any]]]:
+        planner = self.llm_planner
+        if planner is None or not bool(getattr(planner, "available", False)):
+            return assessment, None, []
+        allowed = self._allowed_llm_actions(assessment)
+        if not allowed:
+            return assessment, None, []
+
+        similar: list[dict[str, Any]] = []
+        if self.memory is not None:
+            try:
+                cause = assessment.hypotheses[0].code if assessment.hypotheses else ""
+                similar = self.memory.search(asdict(assessment.evidence), answers,
+                                             cause=cause, limit=3)
+            except Exception as exc:  # noqa: BLE001
+                self.logger.debug("病历检索失败：%s", exc)
+        context = self._llm_context(assessment, answers, attempted, similar)
+        try:
+            decision = planner.advise(context, allowed)
+            if decision is None:
+                raise RuntimeError("LLM 没有返回决策")
+            if str(getattr(decision, "next_action", "")) not in allowed:
+                raise RuntimeError(f"模型返回了白名单之外的动作：{getattr(decision, 'next_action', '')}")
+            info = decision.to_dict() if hasattr(decision, "to_dict") else dict(decision)
+            info["ok"] = True
+            info["allowed_actions"] = allowed
+            info["similar_cases"] = [str(c.get("case_id") or "") for c in similar]
+            info["model"] = str(getattr(decision, "model", "") or info.get("model", ""))
+            return self._apply_llm_decision(assessment, decision, info), info, similar
+        except Exception as exc:  # noqa: BLE001
+            self.logger.warning("LLM 决策失败，回退到规则判断：%s", exc)
+            trace = {"ok": False, "error": _short(str(exc), 300),
+                     "allowed_actions": allowed,
+                     "similar_cases": [str(c.get("case_id") or "") for c in similar]}
+            return assessment, trace, similar
 
     # ---------------- 评估（只读，不改动任何状态） ---------------- #
     def assess(self, answers: dict[str, str] | None = None,
@@ -901,6 +1071,10 @@ class Doctor:
         timeline: list[dict[str, Any]] = []
         attempted: list[str] = []
         repairs = 0
+        llm_trace: list[dict[str, Any]] = []
+        memory_used: list[dict[str, Any]] = []
+        memory_ids: set[str] = set()
+        llm_stopped = False
 
         def emit(text: str) -> None:
             text = redact_sensitive(text, self.cfg)
@@ -918,6 +1092,30 @@ class Doctor:
         final_summary = ""
 
         while True:
+            # 规则先给出一个可执行/终态判断；只有在它允许的范围内才请模型复核。
+            if (not llm_stopped and self.llm_planner is not None
+                    and bool(getattr(self.llm_planner, "available", False))
+                    and self._allowed_llm_actions(assessment)):
+                updated, trace, similar = self._maybe_llm_decide(assessment, answers, attempted)
+                if trace is not None:
+                    llm_trace.append(trace)
+                    if trace.get("ok"):
+                        assessment = updated
+                    else:
+                        llm_stopped = True
+                for case in similar:
+                    cid = str(case.get("case_id") or "")
+                    if cid and cid not in memory_ids:
+                        memory_ids.add(cid)
+                        memory_used.append({
+                            "case_id": cid,
+                            "when": str(case.get("when") or ""),
+                            "cause": str(case.get("cause") or ""),
+                            "outcome": str(case.get("outcome") or ""),
+                            "actions": list(case.get("actions") or []),
+                            "summary": _short(case.get("summary"), 180),
+                            "similarity": case.get("similarity", 0),
+                        })
             emit(describe_assessment(assessment))
             timeline.append({"phase": "assess", "at": _iso(self._now()),
                              **assessment.to_dict()})
@@ -939,6 +1137,14 @@ class Doctor:
                 final_summary = "已经试过允许的修复动作，网络还没恢复。继续乱试可能会触发锁号，我先停手。"
                 emit(final_summary)
                 break
+
+            if assessment.action == ACTION_RECHECK:
+                emit("模型建议再检查一次现场（只读）；正在重新读取 WiFi / 门户 / 探针…")
+                timeline.append({"phase": "recheck", "at": _iso(self._now()),
+                                 "llm": assessment.llm})
+                attempted.append(ACTION_RECHECK)
+                assessment = self.assess(answers, attempted=attempted)
+                continue
 
             if assessment.needs_confirm:
                 accepted = False
@@ -990,7 +1196,14 @@ class Doctor:
             "events": events,
             "timeline": timeline,
             "assessment": assessment.to_dict(),
+            "llm_trace": llm_trace,
+            "memory": memory_used,
         }
+        try:
+            if self.llm_planner is not None and hasattr(self.llm_planner, "stats"):
+                report["llm_stats"] = self.llm_planner.stats()
+        except Exception:  # noqa: BLE001
+            report["llm_stats"] = {}
         report = redact_data(report, self.cfg)
         report["text"] = redact_sensitive(build_report_text(report), self.cfg)
         self._append_case(report)

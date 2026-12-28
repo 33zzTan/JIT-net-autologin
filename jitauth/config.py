@@ -114,6 +114,19 @@ DEFAULTS: dict = {
         "max_repair_actions": 3,       # 一次诊断最多做几个会改网络状态的动作
         "time_budget_seconds": 120,    # 一轮诊断最多花多少秒
         "save_cases": True,            # 把本地病历写到 logs/doctor-cases.jsonl
+        # 可选的 LLM 决策层：默认关闭；配好 key 后把它打开，失败会自动退回纯规则
+        "llm": {
+            "enabled": False,
+            "base_url": "https://api.deepseek.com",
+            "model": "deepseek-chat",
+            "api_key_env": "JIT_LLM_API_KEY",
+            "timeout_seconds": 25,
+            "max_calls": 3,
+            "max_tokens": 700,
+            "temperature": 0.1,
+            "input_cost_per_million": 0.0,
+            "output_cost_per_million": 0.0,
+        },
     },
 }
 

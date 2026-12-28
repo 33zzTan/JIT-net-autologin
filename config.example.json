@@ -103,6 +103,20 @@
     "_comment": "校园网医生（托盘「我上不了网…」/ --doctor）。max_repair_actions=一次诊断最多几个会改网络的动作；time_budget_seconds=超时停手；save_cases=把本地病历写到 logs/doctor-cases.jsonl",
     "max_repair_actions": 3,
     "time_budget_seconds": 120,
-    "save_cases": true
+    "save_cases": true,
+
+    "llm": {
+      "_comment": "可选 LLM 决策层。默认关闭；enabled=true 且配好 API key 后，模型只从白名单里选下一步，失败/断网/非法回复都会退回规则。API key 建议放环境变量（api_key_env 指定名字）或写本地 config.json 的 api_key，不要提交到仓库。",
+      "enabled": false,
+      "base_url": "https://api.deepseek.com",
+      "model": "deepseek-chat",
+      "api_key_env": "JIT_LLM_API_KEY",
+      "timeout_seconds": 25,
+      "max_calls": 3,
+      "max_tokens": 700,
+      "temperature": 0.1,
+      "input_cost_per_million": 0.0,
+      "output_cost_per_million": 0.0
+    }
   }
 }

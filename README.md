@@ -42,6 +42,8 @@ WiFi 名和门户地址已按金科写死，**你唯一要填的是学号、密�
 - **防锁号**：每小时最多重登 12 次、失败指数退避、密码错误立即停手 6 小时
 - **防互踢**：连续出现"刚登录就掉"会退避 30 分钟，不参与和手机的拉锯
 - **校园网医生（诊断 Agent）**：从主界面或右键菜单点「我上不了网…」会按证据判断原因（认证过期、被手机挤下线、密码/运营商错、门户维护、探针被拦……），只做白名单动作，改网络前先问你，修完用探针复验，并记本地病历 / 导出脱敏诊断包
+- **可选 LLM 决策层**：配好模型后，模型根据结构化证据在 `wifi_reconnect / relogin / recheck / wait / open_settings / stop` 中选下一步；只能提议，必须通过白名单校验和用户确认，失败自动退回规则。默认关闭
+- **病历记忆 + 离线评测**：从旧病历里找相似病例；24 个故障场景可对照跑规则和 LLM 决策
 - **密码加密保存**：Windows DPAPI，密文只有本机本用户能解开
 - **托盘图标 + 主界面**：左键打开主界面（状态、立即检测、暂停/恢复、账号设置、校园网医生、日志/配置/目录、退出），右键只保留几个常用项
 - **纯标准库**：除可选的 Selenium 兜底外没有任何第三方依赖（托盘用 ctypes 手写）
@@ -245,6 +247,56 @@ run.bat --config 路径            使用指定配置文件
 - `run.bat --doctor`（或 `python -m jitauth --doctor`）；没有桌面时加 `--console`
 - 病历在 `logs/doctor-cases.jsonl`；诊完后在窗口点「导出诊断包」会写到 `logs/doctor/doctor-report-<时间>.txt`
 
+### LLM 决策层（可选）与病历记忆
+
+默认不调用任何模型：`doctor.llm.enabled` 是 `false`。打开后会变成一个真正让模型参与“下一步做什么”的混合 Agent：
+
+```
+规则引擎先做硬安全判断（在线 / 密码错误 / 被挤下线 / 门户在线但探针不通……）
+  → 只有在规则允许的范围内，才把 脱敏证据 + 规则建议 + 相似旧病历 送给模型
+  → 模型只能从白名单动作里选：wifi_reconnect / relogin / recheck / wait / open_settings / stop
+  → Doctor 校验白名单 → 需要改网络时仍弹窗确认 → 执行 → 探针复验 → 下一轮
+  → 模型超时 / 断网 / 返回非法 JSON / 越权动作 → 自动退回纯规则，绝不会让模型直接动电脑
+```
+
+- **recheck** 是只读动作：让 Doctor 再读一遍 WiFi、门户、探针，不记为修复动作、不弹确认。
+- **病历记忆**：`jitauth/doctor_memory.py` 读取 `logs/doctor-cases.jsonl`，按根因 + 门户/探针/WiFi 状态 + 用户回答算相似度，最多带 3 条旧病历给模型参考（纯本地，不用向量库）。
+- **隐私**：发给模型的是脱敏后的结构化证据；账号密码不会进上下文。模型名、token 数、调用次数、拒绝原因记在 `report["llm_stats"] / report["llm_trace"]`，key 不会写进报告。
+
+启用方式（二选一，推荐环境变量）：
+
+```jsonc
+// config.json
+{
+  "doctor": {
+    "llm": {
+      "enabled": true,
+      "base_url": "https://api.deepseek.com",   // 任何 OpenAI 兼容接口
+      "model": "deepseek-chat",
+      "api_key_env": "JIT_LLM_API_KEY"           // 也可写本地 config.json 的 api_key，别提交
+    }
+  }
+}
+```
+
+```powershell
+$env:JIT_LLM_API_KEY="你的 key"   # 当前窗口生效；也可写进系统环境变量
+```
+
+也可以用 `JIT_LLM_ENABLED` / `JIT_LLM_BASE_URL` / `JIT_LLM_MODEL` 覆盖。`max_calls` 默认 3；`input_cost_per_million` / `output_cost_per_million`（元/百万 token）填了才会估算花费，否则 `estimated_cost` 为 `null`。
+
+### 评测
+
+`jitauth/doctor_eval.py` 有 24 个可重复的离线场景（在线、WiFi 错、认证过期、被挤下线、密码错误、门户在线探针不通、门户打不开、未知、限流、暂停、旧状态文件等），全部用假探针/假门户，不切真实网络：
+
+```cmd
+python -m jitauth.doctor_eval            # 纯规则基线
+python -m jitauth.doctor_eval --json     # 机器可读结果
+python -m jitauth.doctor_eval --llm      # 真正调用 config 里的 doctor.llm，需要 enabled + key
+```
+
+当前规则基线：**24/24 场景通过（初始根因、最终结果、执行动作、违规动作四项都符合预期），违规动作 0，LLM 调用 0，token 0**。配好 key 后用 `--llm` 跑一遍即可把规则组和 LLM 组的根因正确率、动作违规数、步数、耗时、token 做对照。仓库测试用本机假 OpenAI 服务验证了 HTTP 请求、JSON 解析、白名单校验和失败回退，不消耗 API 费用。
+
 ### 托盘状态
 
 | 颜色 | 含义 |
@@ -322,6 +374,7 @@ python tests\test_keepalive.py
 python tests\test_doctor.py
 python tests\test_launch.py
 python tests\test_home_ui.py
+python tests\test_llm_doctor.py
 ```
 
 `tests/test_keepalive.py` 会起一个本地 mock 门户（`tests/mock_portal.py`），
@@ -336,6 +389,9 @@ python tests\test_home_ui.py
 
 `tests/test_home_ui.py` 验证托盘事件分流（左键开主界面、右键开短菜单）、主界面状态刷新、
 按钮转发，以及隐藏/重新显示窗口。
+
+`tests/test_llm_doctor.py` 测试 LLM 决策层（本机假 OpenAI 服务，不发真实请求）、白名单拦截、
+失败回退、recheck 只读循环、病历检索和 24 场景规则基线。
 
 可选依赖：只有 `browser.engine = "selenium"` 时才需要 Selenium。缺了不影响主路径，
 要装的话：
@@ -360,6 +416,9 @@ jitauth/
   keepalive.py    保活引擎：探针、状态机、两级重登、退避限流
   doctor.py       校园网医生：诊断循环、规则、动作白名单、病历 / 报告
   doctor_ui.py    校园网医生入口：tkinter 窗口 + 控制台问答
+  doctor_llm.py   LLM 决策层：OpenAI 兼容客户端、严格 JSON 校验、白名单与统计
+  doctor_memory.py 旧病历相似度检索（纯本地）
+  doctor_eval.py  24 场景离线对照评测（规则 / LLM）
   home_ui.py      左键托盘图标打开的主界面（状态卡片 + 全部操作）
   tray.py         托盘图标（纯 ctypes）
   logging_setup.py 日志（按天轮转 + 每 N 天整体清空）
