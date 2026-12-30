@@ -13,6 +13,7 @@ a = Analysis(
         "jitauth.doctor_memory",
         "jitauth.doctor_eval",
         "jitauth.collect",
+        "jitauth.startup",
         "jitauth.home_ui",
         "jitauth.doctor_ui",
         "jitauth.setup_ui",

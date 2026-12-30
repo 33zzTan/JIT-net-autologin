@@ -13,6 +13,7 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
 from jitauth import __main__ as main_mod  # noqa: E402
+from jitauth import __version__  # noqa: E402
 from jitauth import collect as collect_mod  # noqa: E402
 from jitauth import keepalive as keepalive_mod  # noqa: E402
 from jitauth import paths as paths_mod  # noqa: E402
@@ -54,7 +55,7 @@ def test_instance_mutex_name_can_be_isolated_for_tests() -> None:
 def test_collect_report_is_offline_and_anonymous() -> None:
     with patch.object(collect_mod, "_gui_check", return_value=(True, "")):
         report = collect_mod.build_share_report()
-    assert report["app_version"] == "1.5.0"
+    assert report["app_version"] == __version__
     assert report["summary"]["eval_ok"] is True
     assert report["summary"]["eval_passed"] == 24
     assert report["summary"]["eval_total"] == 24

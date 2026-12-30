@@ -5,7 +5,7 @@
 ![license](https://img.shields.io/badge/license-MIT-green)
 
 开机自动连上校园网并完成 Portal 认证；**登录之后继续盯着，掉线自动重连**。
-现在还有托盘主界面、校园网故障诊断 Agent，以及双击即用的 Windows 安装包（不用装 Python）。
+现在还有托盘主界面、校园网故障诊断 Agent、开机自启开关，以及双击即用的 Windows 安装包（不用装 Python）。
 
 > **适用范围**：本版本仅用于**金陵科技学院（金科）**校园网连接（`JIT-Stu` / `10.50.0.10`），
 > 暂不支持其他学校使用，后续会做相关适配更新。
@@ -46,6 +46,7 @@ WiFi 名和门户地址已按金科写死，**你唯一要填的是学号、密�
 - **病历记忆 + 离线评测**：从旧病历里找相似病例；24 个故障场景可对照跑规则和 LLM 决策
 - **密码加密保存**：Windows DPAPI，密文只有本机本用户能解开
 - **托盘图标 + 主界面**：左键打开主界面（状态、立即检测、暂停/恢复、账号设置、校园网医生、日志/配置/目录、退出），右键只保留几个常用项
+- **开机自启开关**：主界面里直接勾选 / 取消，不用重新安装，也不用碰计划任务；旧版 1.0.0 的计划任务会自动停用
 - **Windows 安装包**：内置 Python 运行时和全部依赖，双击安装、自动创建快捷方式、带卸载；可选登录后自动托盘保活
 - **匿名自检数据**：一条 `--collect-data` 参数就能跑完 24 个离线场景并写出可分享 JSON，方便同学用 AI 帮忙做兼容性测试
 - **纯标准库**：除可选的 Selenium 兜底外没有任何第三方依赖（托盘用 ctypes 手写）
@@ -61,7 +62,8 @@ WiFi 名和门户地址已按金科写死，**你唯一要填的是学号、密�
 1. 打开 [Releases](https://github.com/33zzTan/JIT-net-autologin/releases/latest)，下载 `JITNetAutoLogin-Setup.exe`。
 2. 双击安装。默认装到当前用户目录（`%LOCALAPPDATA%\Programs\JITNetAutoLogin`），不需要管理员权限；安装时可以勾选桌面快捷方式和“登录 Windows 后自动在托盘保活”。
 3. 首次启动会弹出账号设置窗口，填好学号、密码和运营商，保存后进入托盘保活并打开主界面。
-4. 卸载：Windows 设置 → 应用 → 金科校园网自动登录 → 卸载，或开始菜单里的卸载项。卸载会清掉本机的 `config.json`、`logs/`、`browser-profile/` 和缓存。
+4. 主界面底部「自动设置」里有一个开关：**开机自动启动**；安装时勾选的“登录后自动在托盘保活”也可以用这里的开关随时改。
+5. 卸载：Windows 设置 → 应用 → 金科校园网自动登录 → 卸载，或开始菜单里的卸载项。卸载会清掉本机的 `config.json`、`logs/`、`browser-profile/` 和缓存。
 
 安装包已经内置 Python 3.10 运行时和全部依赖（tkinter、托盘、医生、评测），**电脑上不需要装 Python**。
 
@@ -398,7 +400,7 @@ Windows 的 `netsh wlan show networks` 需要定位权限：设置 → 隐私和
 安装程序目前没有商业代码签名，Windows SmartScreen 对新程序可能会有这个提示。先在 Release 页面核对 `JITNetAutoLogin-Setup.exe` 的 SHA256，确认一致后点「更多信息 → 仍要运行」。不要为此关闭 Defender 或 SmartScreen，也不要运行从陌生来源转发的安装包。
 
 **Q：安装包版怎么取消开机自启？**
-安装时取消勾选“登录 Windows 后自动在托盘保活”；之后也可以在文件资源管理器地址栏输入 `shell:startup`，删除「金科校园网自动登录（后台保活）」快捷方式。卸载时会自动删除这个启动项。
+最简单的是打开主界面，取消「自动设置 → 开机自动启动」；它会删除启动文件夹里的快捷方式，并停用旧版 `JIT-Campus-*` 计划任务。也可以在文件资源管理器地址栏输入 `shell:startup`，删除「金科校园网自动登录（后台保活）」快捷方式；卸载时会自动删除这个启动项。
 
 **Q：安装包版的配置和日志在哪？**
 默认在安装目录 `%LOCALAPPDATA%\Programs\JITNetAutoLogin` 下：`config.json`、`logs\`、`browser-profile\`。主界面「打开程序目录」可以直接打开。卸载会删除这些本机数据，想保留配置请先备份 `config.json`。
@@ -427,6 +429,7 @@ python tests\test_launch.py
 python tests\test_home_ui.py
 python tests\test_llm_doctor.py
 python tests\test_packaging.py
+python tests\test_startup.py
 ```
 
 `tests/test_keepalive.py` 会起一个本地 mock 门户（`tests/mock_portal.py`），
@@ -447,6 +450,8 @@ python tests\test_packaging.py
 
 `tests/test_packaging.py` 测试打包后的数据目录、默认启动参数、exe 子进程命令、`--collect-data`
 匿名报告、错误路径脱敏，以及安装包/卸载/开机启动配置是否存在。
+
+`tests/test_startup.py` 测试启动快捷方式、旧计划任务检测与停用，以及“开机自启”开关的初始状态。
 
 可选依赖：只有 `browser.engine = "selenium"` 时才需要 Selenium。缺了不影响主路径，
 要装的话：
@@ -492,7 +497,8 @@ jitauth/
   doctor_memory.py 旧病历相似度检索（纯本地）
   doctor_eval.py  24 场景离线对照评测（规则 / LLM）
   collect.py      --collect-data：离线自检 + 匿名 JSON 数据报告
-  home_ui.py      左键托盘图标打开的主界面（状态卡片 + 全部操作）
+  startup.py      开机自启：启动文件夹快捷方式 + 停用旧版计划任务
+  home_ui.py      左键托盘图标打开的主界面（状态卡片 + 开机自启开关 + 全部操作）
   tray.py         托盘图标（纯 ctypes）
   logging_setup.py 日志（按天轮转 + 每 N 天整体清空）
 tests/            离线测试 + mock 门户

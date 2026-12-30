@@ -95,6 +95,7 @@ class HomeWindow:
         open_setup: Callable[[], None],
         open_path: Callable[[str], None],
         on_quit: Callable[[], None],
+        startup_manager: Any | None = None,
     ) -> None:
         import tkinter as tk
         from tkinter import messagebox
@@ -111,13 +112,16 @@ class HomeWindow:
         self.open_setup = open_setup
         self.open_path = open_path
         self.on_quit = on_quit
+        self._startup_manager = startup_manager
 
         self._visible = False
         self._buttons: dict[str, Any] = {}
+        self._auto_checks: dict[str, Any] = {}
         self._status_var = None
         self._status_label = None
         self._detail_var = None
         self._hint_var = None
+        self._startup_var = None
         self._last_badge = ""
         self._last_detail = ""
         self._last_pause_text = ""
@@ -237,6 +241,27 @@ class HomeWindow:
         add_button(more, "folder", "打开程序目录", lambda: self.open_path(self.app_dir)
                    ).pack(side="left", padx=(6, 0))
 
+        # ---- 自动设置：开机自启 ----
+        auto_card = tk.Frame(outer, bg=card_bg, highlightbackground="#d7e3ec",
+                             highlightthickness=1, padx=14, pady=10)
+        auto_card.pack(fill="x", pady=(12, 0))
+        tk.Label(auto_card, text="自动设置", bg=card_bg, fg=muted,
+                 font=font_small).pack(anchor="w")
+        self._startup_var = tk.BooleanVar(value=self._read_startup_enabled())
+        check_style = dict(
+            bg=card_bg, fg=fg, activebackground=card_bg, activeforeground=fg,
+            selectcolor="#ffffff", highlightthickness=0, bd=0,
+            font=font_body, anchor="w", cursor="hand2",
+        )
+        startup_row = tk.Frame(auto_card, bg=card_bg)
+        startup_row.pack(fill="x", pady=(2, 0))
+        startup_check = tk.Checkbutton(
+            startup_row, text="开机自动启动（登录 Windows 后在托盘保活）",
+            variable=self._startup_var, command=self._on_startup_toggle, **check_style,
+        )
+        startup_check.pack(side="left")
+        self._auto_checks["startup"] = startup_check
+
         self._hint_var = tk.StringVar(value="")
         tk.Label(outer, textvariable=self._hint_var, bg=bg, fg=accent,
                  font=font_small, anchor="w", wraplength=590
@@ -344,6 +369,39 @@ class HomeWindow:
             self.engine.request("pause", minutes=30)
             self._hint("已暂停保活 30 分钟；到时间会自动恢复，也可以再点一次。")
 
+    # ---------------- 自动设置（开机自启） ---------------- #
+    def _get_startup_manager(self):
+        if self._startup_manager is None:
+            from .startup import StartupManager
+            self._startup_manager = StartupManager(self.app_dir)
+        return self._startup_manager
+
+    def _read_startup_enabled(self) -> bool:
+        try:
+            manager = self._get_startup_manager()
+            return bool(manager.state().get("enabled"))
+        except Exception as exc:  # noqa: BLE001
+            self.logger.debug("读取开机自启状态失败：%s", exc)
+            return False
+
+    def _on_startup_toggle(self) -> None:
+        want = bool(self._startup_var.get()) if self._startup_var is not None else False
+        try:
+            manager = self._get_startup_manager()
+            ok, message = manager.enable() if want else manager.disable()
+            actual = bool(manager.state().get("enabled"))
+        except Exception as exc:  # noqa: BLE001
+            ok, message, actual = False, f"{type(exc).__name__}: {exc}", not want
+        if self._startup_var is not None:
+            self._startup_var.set(actual)
+        self.logger.info("开机自启开关：目标=%s 结果=%s 当前=%s（%s）",
+                         "开" if want else "关", "成功" if ok else "失败",
+                         "开" if actual else "关", message)
+        if ok:
+            self._hint(message)
+        else:
+            self._hint("设置开机自启失败：" + _short(message, 160))
+
     def _on_quit(self) -> None:
         answer = self._messagebox.askyesno(
             "退出保活",
@@ -367,8 +425,11 @@ class HomeWindow:
         self._status_var = None
         self._detail_var = None
         self._hint_var = None
+        self._startup_var = None
         self._status_label = None
         self._buttons.clear()
+        self._auto_checks.clear()
+        self._startup_manager = None
         root = self._root
         self._root = None
         if root is not None:

@@ -67,6 +67,25 @@ class FakeEngine:
         self.requests.append((command, kwargs))
 
 
+class FakeStartupManager:
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled
+        self.calls: list[str] = []
+
+    def state(self) -> dict:
+        return {"enabled": self.enabled, "shortcut_exists": self.enabled}
+
+    def enable(self) -> tuple[bool, str]:
+        self.calls.append("enable")
+        self.enabled = True
+        return True, "fake enabled"
+
+    def disable(self) -> tuple[bool, str]:
+        self.calls.append("disable")
+        self.enabled = False
+        return True, "fake disabled"
+
+
 def test_status_helpers() -> None:
     print("\n== 状态文字（主界面卡片） ==")
     badge, color = home_ui.status_badge(SNAP_ONLINE)
@@ -128,6 +147,7 @@ def test_home_window_show_and_actions() -> None:
     import tkinter as tk
 
     engine = FakeEngine()
+    startup = FakeStartupManager(enabled=True)
     calls: list[object] = []
     root = tk.Tk()
     hw = home_ui.HomeWindow(
@@ -139,6 +159,7 @@ def test_home_window_show_and_actions() -> None:
         open_setup=lambda: calls.append("setup"),
         open_path=lambda path: calls.append(("open", path)),
         on_quit=lambda: calls.append("quit"),
+        startup_manager=startup,
     )
     try:
         hw.show()
@@ -154,6 +175,16 @@ def test_home_window_show_and_actions() -> None:
         check("所有按钮都完整落在窗口里", not outside, str(outside))
         check("首次刷新显示在线", hw._last_badge == "● 在线", hw._last_badge)
         check("详情已填入巡检次数", "巡检 12 次" in hw._last_detail, hw._last_detail)
+        check("开机自启勾选反映系统状态", bool(hw._startup_var.get()) is True)
+
+        hw._auto_checks["startup"].invoke()
+        check("取消开机自启会调用 disable",
+              startup.calls == ["disable"] and not startup.enabled, str(startup.calls))
+        check("取消后勾选框为关", bool(hw._startup_var.get()) is False)
+        hw._auto_checks["startup"].invoke()
+        check("再勾选会调用 enable 并重新置为开",
+              startup.calls == ["disable", "enable"] and bool(hw._startup_var.get()) is True,
+              str(startup.calls))
 
         hw._buttons["check"].invoke()
         check("立即检测 → engine.request('check')", ("check", {}) in engine.requests,
