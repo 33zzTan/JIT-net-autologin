@@ -68,19 +68,24 @@ class FakeEngine:
 
 
 class FakeStartupManager:
-    def __init__(self, enabled: bool = True) -> None:
+    def __init__(self, enabled: bool = True, delay: float = 0.0) -> None:
         self.enabled = enabled
         self.calls: list[str] = []
+        self.delay = delay
 
     def state(self) -> dict:
         return {"enabled": self.enabled, "shortcut_exists": self.enabled}
 
     def enable(self) -> tuple[bool, str]:
+        if self.delay:
+            time.sleep(self.delay)
         self.calls.append("enable")
         self.enabled = True
         return True, "fake enabled"
 
     def disable(self) -> tuple[bool, str]:
+        if self.delay:
+            time.sleep(self.delay)
         self.calls.append("disable")
         self.enabled = False
         return True, "fake disabled"
@@ -147,7 +152,7 @@ def test_home_window_show_and_actions() -> None:
     import tkinter as tk
 
     engine = FakeEngine()
-    startup = FakeStartupManager(enabled=True)
+    startup = FakeStartupManager(enabled=True, delay=0.15)
     calls: list[object] = []
     root = tk.Tk()
     hw = home_ui.HomeWindow(
@@ -177,11 +182,25 @@ def test_home_window_show_and_actions() -> None:
         check("详情已填入巡检次数", "巡检 12 次" in hw._last_detail, hw._last_detail)
         check("开机自启勾选反映系统状态", bool(hw._startup_var.get()) is True)
 
+        def wait_startup_done(timeout: float = 4.0) -> None:
+            deadline = time.time() + timeout
+            while time.time() < deadline and (hw._startup_busy or hw._startup_result is not None):
+                root.update()
+                time.sleep(0.02)
+            root.update()
+
+        t0 = time.perf_counter()
         hw._auto_checks["startup"].invoke()
+        click_seconds = time.perf_counter() - t0
+        check("点击开关立刻返回，不等待后台系统调用", click_seconds < 0.1,
+              f"{click_seconds:.3f}s")
+        check("点击后勾选框立即切换", bool(hw._startup_var.get()) is False)
+        wait_startup_done()
         check("取消开机自启会调用 disable",
               startup.calls == ["disable"] and not startup.enabled, str(startup.calls))
         check("取消后勾选框为关", bool(hw._startup_var.get()) is False)
         hw._auto_checks["startup"].invoke()
+        wait_startup_done()
         check("再勾选会调用 enable 并重新置为开",
               startup.calls == ["disable", "enable"] and bool(hw._startup_var.get()) is True,
               str(startup.calls))

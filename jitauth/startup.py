@@ -88,6 +88,22 @@ def run_powershell(script: str, *, env: dict[str, str] | None = None,
     return proc.returncode, _decode(proc.stdout) + _decode(proc.stderr)
 
 
+def run_schtasks(args: list[str], timeout: float = 15) -> tuple[int, str]:
+    """直接调用 schtasks.exe（比启动 PowerShell 模块快一个数量级）。"""
+    try:
+        proc = subprocess.run(
+            ["schtasks.exe", *args], capture_output=True, timeout=timeout,
+            creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+        )
+    except FileNotFoundError:
+        return 127, "schtasks 不可用"
+    except subprocess.TimeoutExpired:
+        return 124, "schtasks 超时"
+    except OSError as exc:
+        return 1, str(exc)
+    return proc.returncode, _decode(proc.stdout) + _decode(proc.stderr)
+
+
 def _ps_quote(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
@@ -100,11 +116,13 @@ class StartupManager:
                  frozen: bool | None = None,
                  executable: str | None = None,
                  run_ps: Callable[..., tuple[int, str]] | None = None,
+                 schtasks_runner: Callable[..., tuple[int, str]] | None = None,
                  legacy_tasks: tuple[str, ...] | list[str] | None = None) -> None:
         self.app_dir = app_dir or APP_DIR
         self.startup_dir = startup_dir_path or startup_dir()
         self.shortcut_path = os.path.join(self.startup_dir, SHORTCUT_NAME)
         self._run_ps = run_ps or run_powershell
+        self._run_schtasks = schtasks_runner or run_schtasks
         self._legacy_tasks = tuple(LEGACY_TASKS if legacy_tasks is None else legacy_tasks)
         self._launch = current_launch(app_dir=self.app_dir, frozen=frozen, executable=executable)
 
@@ -156,29 +174,20 @@ class StartupManager:
     def _disable_legacy_tasks(self) -> tuple[bool, str]:
         if not self._legacy_tasks:
             return True, ""
-        names = ",".join(_ps_quote(n) for n in self._legacy_tasks)
-        script = (
-            "$names = @(" + names + ")\n"
-            "$done = @()\n"
-            "$failed = @()\n"
-            "foreach ($n in $names) {\n"
-            "  $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue\n"
-            "  if (-not $t) { continue }\n"
-            "  try {\n"
-            "    Disable-ScheduledTask -TaskName $n -ErrorAction Stop | Out-Null\n"
-            "    $done += $n\n"
-            "  } catch { $failed += ($n + ':' + $_.Exception.Message) }\n"
-            "}\n"
-            "Write-Output ('DISABLED=' + ($done -join ','))\n"
-            "if ($failed.Count -gt 0) { Write-Output ('FAILED=' + ($failed -join '; ')); exit 1 }\n"
-        )
-        try:
-            rc, output = self._run_ps(script)
-        except Exception as exc:  # noqa: BLE001
-            return False, f"{type(exc).__name__}: {exc}"
-        if rc != 0:
-            return False, (output or "").strip()[:240] or f"PowerShell 退出码 {rc}"
-        return True, (output or "").strip()
+        failed: list[str] = []
+        for name in self._legacy_tasks:
+            try:
+                rc, output = self._run_schtasks(["/Change", "/TN", name, "/DISABLE"])
+                if rc != 0:
+                    # 任务不存在时不用管；存在但改不动才算失败
+                    qrc, _ = self._run_schtasks(["/Query", "/TN", name])
+                    if qrc == 0:
+                        failed.append(f"{name}: {(output or '').strip()[:120]}")
+            except Exception as exc:  # noqa: BLE001
+                failed.append(f"{name}: {type(exc).__name__}: {exc}")
+        if failed:
+            return False, "; ".join(failed)[:240]
+        return True, "ok"
 
     # ---------------- 启动文件夹快捷方式 ---------------- #
     def _shortcut_exists(self) -> bool:

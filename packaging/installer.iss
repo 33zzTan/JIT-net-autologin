@@ -1,10 +1,10 @@
 ; Inno Setup 6 installer for JITNetAutoLogin
 ; Build with tools\build_installer.ps1 (or ISCC.exe packaging\installer.iss)
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.0"
+  #define MyAppVersion "1.6.1"
 #endif
 #ifndef MyAppVersion4
-  #define MyAppVersion4 "1.6.0.0"
+  #define MyAppVersion4 "1.6.1.0"
 #endif
 
 #define MyAppName "金科校园网自动登录"

@@ -70,21 +70,25 @@ def test_startup_shortcut_roundtrip() -> None:
 
 def test_startup_legacy_task_state_and_disable() -> None:
     scripts: list[str] = []
+    sch_calls: list[list[str]] = []
 
     def fake_ps(script: str, **kwargs):
         scripts.append(script)
-        if "Disable-ScheduledTask" in script:
-            return 0, "DISABLED=JIT-Campus-KeepAlive"
         return 0, json.dumps([
             {"name": "JIT-Campus-AutoLogin", "state": "Disabled"},
             {"name": "JIT-Campus-KeepAlive", "state": "Ready"},
         ])
+
+    def fake_schtasks(args, **kwargs):
+        sch_calls.append(list(args))
+        return 0, "SUCCESS"
 
     with tempfile.TemporaryDirectory() as tmp:
         mgr = startup.StartupManager(
             app_dir=ROOT, startup_dir_path=os.path.join(tmp, "Startup"),
             frozen=False, executable=r"D:\python\pythonw.exe",
             run_ps=fake_ps, legacy_tasks=("JIT-Campus-AutoLogin", "JIT-Campus-KeepAlive"),
+            schtasks_runner=fake_schtasks,
         )
         st = mgr.state()
         assert st["enabled"] is True, st
@@ -93,5 +97,9 @@ def test_startup_legacy_task_state_and_disable() -> None:
             "JIT-Campus-AutoLogin", "JIT-Campus-KeepAlive"]
         ok, message = mgr.disable()
         assert ok, message
-        assert any("Disable-ScheduledTask" in s for s in scripts), scripts
-        assert len(scripts) == 2, scripts
+        # 没有快捷方式时，disable 也必须去停用旧计划任务；用 schtasks 而不是慢的 PowerShell
+        assert len(scripts) == 1, scripts
+        assert sch_calls == [
+            ["/Change", "/TN", "JIT-Campus-AutoLogin", "/DISABLE"],
+            ["/Change", "/TN", "JIT-Campus-KeepAlive", "/DISABLE"],
+        ], sch_calls

@@ -24,7 +24,7 @@ https://github.com/33zzTan/JIT-net-autologin/releases/latest/download/JITNetAuto
 如果分享者已经把 JITNetAutoLogin-Setup.exe 发到我的电脑，请优先用那个本地文件，并先问我文件路径；不要重复下载。
 
 安装包 SHA256（必须核对）：
-794b1d365ee738f160e88ca7c7033c0a092e0783517ddee60534cf65062a4608
+b1fb6766c7c54b653d0a307e54bd4fa4df5e0d0fc78b088d8442f596a3ad71ca
 
 先确定 $setup 指向的文件，再核对哈希：
 - 如果使用本地已有文件：先问我文件完整路径，令 $setup = 该路径
@@ -72,4 +72,4 @@ https://github.com/33zzTan/JIT-net-autologin/releases/latest/download/JITNetAuto
 如果你遇到任何一步无法完成，请直接告诉我卡在哪一步、完整错误信息和你已经做过的操作，不要自行改用其他下载来源、不要安装 Python，也不要改变上面的安全边界。
 ```
 
-提示：上面的 SHA256 对应 v1.6.0 安装包；以后发新版时由发布者替换成新安装包的真实 SHA256，分享前请确认它和 Release 页面一致。
+提示：上面的 SHA256 对应 v1.6.1 安装包；以后发新版时由发布者替换成新安装包的真实 SHA256，分享前请确认它和 Release 页面一致。

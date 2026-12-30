@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, Callable
 
 TITLE = "校园网保活 · 主界面"
@@ -126,6 +127,8 @@ class HomeWindow:
         self._last_detail = ""
         self._last_pause_text = ""
         self._after_id = None
+        self._startup_busy = False
+        self._startup_result: tuple[bool, str, bool, bool] | None = None
 
         root.title(TITLE)
         root.resizable(False, False)
@@ -162,6 +165,7 @@ class HomeWindow:
         self._after_id = None
         if self._root is None:
             return
+        self._consume_startup_result()
         if self._visible:
             self._refresh_status()
         self._schedule_tick()
@@ -385,13 +389,44 @@ class HomeWindow:
             return False
 
     def _on_startup_toggle(self) -> None:
+        if self._startup_busy:
+            return
         want = bool(self._startup_var.get()) if self._startup_var is not None else False
+        # 勾选框已经立刻切换；慢操作（PowerShell 创建快捷方式）放后台，
+        # 完成后由 _tick 在主线程还原结果，界面不再卡 2~3 秒。
+        self._startup_busy = True
+        check = self._auto_checks.get("startup")
+        if check is not None:
+            try:
+                check.configure(state="disabled")
+            except Exception:  # noqa: BLE001
+                pass
+        self._hint("正在设置开机自启…")
+        threading.Thread(target=self._apply_startup_toggle, args=(want,), daemon=True).start()
+
+    def _apply_startup_toggle(self, want: bool) -> None:
+        """后台线程：只做系统调用，绝不碰 Tk 控件。"""
         try:
             manager = self._get_startup_manager()
             ok, message = manager.enable() if want else manager.disable()
-            actual = bool(manager.state().get("enabled"))
+            actual = want if ok else not want
         except Exception as exc:  # noqa: BLE001
             ok, message, actual = False, f"{type(exc).__name__}: {exc}", not want
+        self._startup_result = (ok, message, actual, want)
+
+    def _consume_startup_result(self) -> None:
+        result = self._startup_result
+        if result is None or self._root is None:
+            return
+        self._startup_result = None
+        self._startup_busy = False
+        ok, message, actual, want = result
+        check = self._auto_checks.get("startup")
+        if check is not None:
+            try:
+                check.configure(state="normal")
+            except Exception:  # noqa: BLE001
+                pass
         if self._startup_var is not None:
             self._startup_var.set(actual)
         self.logger.info("开机自启开关：目标=%s 结果=%s 当前=%s（%s）",
@@ -426,6 +461,8 @@ class HomeWindow:
         self._detail_var = None
         self._hint_var = None
         self._startup_var = None
+        self._startup_result = None
+        self._startup_busy = False
         self._status_label = None
         self._buttons.clear()
         self._auto_checks.clear()
