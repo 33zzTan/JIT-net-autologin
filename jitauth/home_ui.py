@@ -1,11 +1,9 @@
 """托盘左键打开的主界面。
 
-它和托盘共用同一个主线程：托盘在自定义消息循环里泵 Win32 消息，同时调用
-``root.update()`` 处理 tkinter 事件。这样不用把 Tk 放进别的线程（Tcl/Tk 不是
-线程安全的），托盘刷新和窗口交互也不会互相阻塞。
-
-窗口只负责展示状态和把用户操作转给 ``KeepAliveEngine.request()``；真正的保活仍在
-原来的后台线程里。关闭窗口只是藏到托盘，不会停止保活。
+托盘窗口和主界面共用同一个 Tk 主线程：托盘消息由 Tk 自己的事件循环分发，
+窗口关闭只是藏到托盘，不停止保活。窗口只负责展示状态，把保活操作转给
+``KeepAliveEngine.request()``；开机自启这种慢的系统调用放到后台线程完成，
+再由主线程定时收取结果，避免点一下卡几秒。
 """
 from __future__ import annotations
 
@@ -134,7 +132,7 @@ class HomeWindow:
         root.resizable(False, False)
         # pythonw 下 sys.stderr 是 None；Tk 回调里的异常默认想往 stderr 打印。
         # 改成只写日志，避免错误被吞掉或引发二次异常。
-        def report_callback_exception(exc, val, tb):
+        def report_callback_exception(exc, val, _tb):
             self.logger.error("主界面回调出错：%s: %s", getattr(exc, "__name__", exc), val)
 
         root.report_callback_exception = report_callback_exception

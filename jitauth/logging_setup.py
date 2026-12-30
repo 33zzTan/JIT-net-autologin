@@ -15,7 +15,7 @@ import os
 import sys
 import time
 
-from .paths import APP_DIR, LOG_DIR
+from .paths import LOG_DIR
 
 _LOGGER_NAME = "jitauth"
 
@@ -57,6 +57,10 @@ def _purge_old_logs(keep_days: int) -> None:
         return
     cutoff = time.time() - keep_days * 86400
     for name in os.listdir(LOG_DIR):
+        # logs/ 里除了 *.log，还有病历 jsonl、guard.json、状态 json 等业务数据；
+        # 这里只能清理轮转日志，不能按“整个目录超期”统统删掉。
+        if not _is_log_file(name):
+            continue
         path = os.path.join(LOG_DIR, name)
         try:
             if os.path.isfile(path) and os.path.getmtime(path) < cutoff:

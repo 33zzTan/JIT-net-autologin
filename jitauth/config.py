@@ -20,7 +20,6 @@ import os
 from . import secret
 from .paths import APP_DIR
 
-PACKAGE_DIR = os.path.dirname(os.path.abspath(__file__))       # .../jitauth
 PROJECT_DIR = APP_DIR                                          # 源码根目录 / 安装目录
 CONFIG_PATH = os.path.join(PROJECT_DIR, "config.json")
 EXAMPLE_PATH = os.path.join(PROJECT_DIR, "config.example.json")
@@ -82,11 +81,8 @@ DEFAULTS: dict = {
     "keepalive": {
         "enabled": True,
         "check_interval": 20,          # 巡检间隔（秒），本身也是一次心跳流量
-        "heartbeat_interval": 240,     # 额外心跳（巡检间隔比它长时才用得上）
         "probe_timeout": 4,
         "fail_threshold": 1,           # 连续几轮探针失败算断线（1=一轮；还有门户二次确认兜底）
-        "confirm_portal": True,        # 判定断线前先看门户页
-        "on_sleep_wake": True,         # 休眠唤醒后立即复查
         "sleep_jump_threshold": 90,
         "wifi_reconnect": True,        # 断线时先尝试重连 WiFi
         "portal_retry_after": 60,      # 门户打不开/说不清时，隔多久再看

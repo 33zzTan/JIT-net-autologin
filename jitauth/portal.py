@@ -14,16 +14,13 @@ from __future__ import annotations
 
 import gzip
 import http.cookiejar
-import io
 import re
 import socket
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Any
 from zlib import decompress as _zlib_decompress
 
 USER_AGENT = (
@@ -53,15 +50,10 @@ ISP_ALIASES = {
 USERNAME_HINTS = ("username", "user", "name", "account", "acct", "login", "uname", "userid", "账号", "用户名", "0")
 PASSWORD_HINTS = ("password", "passwd", "pwd", "pass", "密码", "1")
 ISP_HINTS = ("isp", "operator", "service", "net", "domain", "carrier", "运营商", "2")
-SUBMIT_HINTS = ("login", "submit", "logon", "ok", "button", "登录", "登陆", "3")
 
 
 class PortalError(Exception):
     """门户交互失败。"""
-
-
-class AuthFailed(PortalError):
-    """账号或密码错误等不可重试的失败。"""
 
 
 @dataclass
@@ -86,10 +78,6 @@ class Form:
     action: str = ""
     method: str = "post"
     fields: list[Field] = field(default_factory=list)
-
-    def by_type(self, *types: str) -> list[Field]:
-        wanted = {t.lower() for t in types}
-        return [f for f in self.fields if f.type.lower() in wanted]
 
     def named(self, name: str) -> Field | None:
         for f in self.fields:
@@ -516,7 +504,7 @@ def find_isp_field(form: Form, isp: str, exclude: set[str]) -> tuple[Field | Non
     for f in form.fields:
         if f.type == "radio" and f.key and f.key not in exclude:
             radio_groups.setdefault(f.key, []).append(f)
-    for name, group in radio_groups.items():
+    for group in radio_groups.values():
         for f in group:
             if _label_matches_isp(f, isp):
                 return f, f.value
@@ -795,7 +783,7 @@ def login_via_http(cfg: dict, logger, session: Session | None = None) -> tuple[b
 def dump_diagnostics(cfg: dict, logger) -> str:
     """把门户首页保存下来，便于离线分析表单结构。"""
     import os
-    from .logging_setup import APP_DIR
+    from .paths import APP_DIR
 
     portal_url = cfg["portal"]["url"]
     sess = Session(timeout=float(cfg["portal"].get("timeout", 8)))
@@ -816,7 +804,7 @@ def dump_diagnostics(cfg: dict, logger) -> str:
         for f in form.fields:
             opts = ""
             if f.options:
-                opts = " 选项=" + ", ".join(f"{v}({l})" for v, l in f.options)
+                opts = " 选项=" + ", ".join(f"{value}({label})" for value, label in f.options)
             lines.append(f"  <{f.tag} type={f.type} name={f.name!r} value={f.value!r}>{opts}")
         summary = "\n".join(lines)
     else:

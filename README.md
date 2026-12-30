@@ -207,8 +207,8 @@ run.bat --collect-data 路径      离线自检并生成可分享匿名 JSON（�
     "clear_every_days": 3                     // 每 3 天把 logs 里的日志整体清空一次（0=关闭）
   },
   "keepalive": {
-    "check_interval": 60,                     // 巡检间隔（也是心跳）
-    "fail_threshold": 3,                      // 连续几次不通才判定断线
+    "check_interval": 20,                     // 巡检间隔（也是心跳）
+    "fail_threshold": 1,                      // 连续几次不通才判定断线
     "relogin": {
       "enabled": true,                        // false = 只保活不重登
       "engine": "auto",                       // auto=先HTTP失败弹浏览器；http；browser
@@ -430,6 +430,7 @@ python tests\test_home_ui.py
 python tests\test_llm_doctor.py
 python tests\test_packaging.py
 python tests\test_startup.py
+python tests\test_regressions.py
 ```
 
 `tests/test_keepalive.py` 会起一个本地 mock 门户（`tests/mock_portal.py`），
@@ -452,6 +453,9 @@ python tests\test_startup.py
 匿名报告、错误路径脱敏，以及安装包/卸载/开机启动配置是否存在。
 
 `tests/test_startup.py` 测试启动快捷方式、旧计划任务检测与停用，以及“开机自启”开关的初始状态。
+
+`tests/test_regressions.py` 覆盖日志清理不误删业务文件、浏览器错误页不误判成功、
+LLM 环境变量优先级和后台命令唤醒等回归项。
 
 可选依赖：只有 `browser.engine = "selenium"` 时才需要 Selenium。缺了不影响主路径，
 要装的话：

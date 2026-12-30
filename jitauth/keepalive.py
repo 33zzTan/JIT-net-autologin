@@ -45,10 +45,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import portal
-from .logging_setup import APP_DIR, LOG_DIR
-
-# 日志里用的名字（与主程序同一个 logger，但落在不同的文件里）
-LOG_NAME = "jitauth"
+from .logging_setup import LOG_DIR
+from .paths import APP_DIR
 
 #: 状态文件：给 --status / 托盘读，进程重启后也不会丢历史
 STATE_FILE = os.path.join(LOG_DIR, "keepalive.state.json")
@@ -89,11 +87,8 @@ class Settings:
 
     enabled: bool = True
     check_interval: float = 60.0
-    heartbeat_interval: float = 240.0
     probe_timeout: float = 4.0
     fail_threshold: int = 3
-    confirm_portal: bool = True
-    on_sleep_wake: bool = True
     sleep_jump_threshold: float = 90.0
     wifi_reconnect: bool = True
     relogin_enabled: bool = True
@@ -137,11 +132,8 @@ class Settings:
         return cls(
             enabled=boolean(raw, "enabled", True),
             check_interval=max(10.0, num(raw, "check_interval", 20)),
-            heartbeat_interval=max(0.0, num(raw, "heartbeat_interval", 240)),
             probe_timeout=max(1.0, num(raw, "probe_timeout", 4)),
             fail_threshold=max(1, int(num(raw, "fail_threshold", 1))),
-            confirm_portal=boolean(raw, "confirm_portal", True),
-            on_sleep_wake=boolean(raw, "on_sleep_wake", True),
             sleep_jump_threshold=max(10.0, num(raw, "sleep_jump_threshold", 90)),
             wifi_reconnect=boolean(raw, "wifi_reconnect", True),
             relogin_enabled=boolean(rel, "enabled", True),
@@ -321,6 +313,24 @@ def classify_portal(cfg: dict, logger=None) -> tuple[str, str]:
 # 单实例
 # --------------------------------------------------------------------------- #
 ERROR_ALREADY_EXISTS = 183
+_KERNEL32 = None
+
+
+def _kernel32():
+    """显式声明 64 位安全的 HANDLE 返回类型与参数类型（默认 c_int 会截断句柄）。"""
+    global _KERNEL32
+    if _KERNEL32 is None:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        k.CreateMutexW.restype = ctypes.c_void_p
+        k.OpenMutexW.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_wchar_p]
+        k.OpenMutexW.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_bool, ctypes.c_uint32]
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        k.CloseHandle.restype = ctypes.c_int
+        _KERNEL32 = k
+    return _KERNEL32
 
 
 class SingleInstance:
@@ -332,11 +342,11 @@ class SingleInstance:
 
     def acquire(self) -> bool:
         try:
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = _kernel32()
             handle = kernel32.CreateMutexW(None, False, self.name)
+            last = ctypes.get_last_error()
             if not handle:
                 return True  # 拿不到互斥体就别拦着自己跑
-            last = kernel32.GetLastError()
             self._handle = handle
             return last != ERROR_ALREADY_EXISTS
         except Exception:  # noqa: BLE001 - 非 Windows 或受限环境
@@ -346,7 +356,7 @@ class SingleInstance:
         if not self._handle:
             return
         try:
-            ctypes.windll.kernel32.CloseHandle(self._handle)
+            _kernel32().CloseHandle(self._handle)
         except Exception:  # noqa: BLE001
             pass
         self._handle = None
@@ -355,7 +365,7 @@ class SingleInstance:
     def is_running(cls, name: str = "JITAUTH-Campus-KeepAlive") -> bool | None:
         """检查是否已有实例在跑。None = 判断不了。"""
         try:
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = _kernel32()
             handle = kernel32.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE
             if handle:
                 kernel32.CloseHandle(handle)
@@ -417,7 +427,6 @@ class KeepAliveEngine:
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._commands: list[tuple[str, dict]] = []
-        self._tray_notify: Callable[[str, str, str], None] | None = None
 
         # 状态
         self.state = ONLINE
@@ -437,8 +446,6 @@ class KeepAliveEngine:
         self.last_portal: tuple[str, str] = ("", "")
         self.last_error = ""
         self.last_check_at = 0.0
-        self.last_heartbeat_at = 0.0
-        self.last_traffic_at = 0.0
         self.last_summary_at = self.now()
         self.relogins_total = 0
         self.relogin_success_total = 0
@@ -447,7 +454,6 @@ class KeepAliveEngine:
         self._last_tick_at = self.now()
         self._notified: dict[str, float] = {}
         self._throttle: dict[str, float] = {}
-        self._sleep_jump = 0.0
 
     # ---------------- 生命周期 ---------------- #
     def stop(self) -> None:
@@ -461,12 +467,14 @@ class KeepAliveEngine:
         self._wake.set()
 
     def run(self) -> None:
-        self.logger.info("保活看门狗启动：巡检 %g 秒 / 心跳 %g 秒 / 连续 %d 次失败判定断线",
-                         self.settings.check_interval, self.settings.heartbeat_interval,
-                         self.settings.fail_threshold)
+        self.logger.info("保活看门狗启动：巡检 %g 秒 / 连续 %d 次失败判定断线",
+                         self.settings.check_interval, self.settings.fail_threshold)
         self._write_state()
         while not self._stop.is_set():
             try:
+                # 在 drain 之前清；tick 期间到达的命令会重新 set，_idle 不会再
+                # 把它清掉，从而不会白等一轮 20 秒。
+                self._wake.clear()
                 self._drain_commands()
                 if self._stop.is_set():
                     break
@@ -517,7 +525,6 @@ class KeepAliveEngine:
 
     def _idle(self, seconds: float) -> None:
         """可被打断的等待，同时识别"刚从睡眠里醒来"。"""
-        self._wake.clear()
         wall0 = time.time()
         deadline = wall0 + max(0.5, seconds)
         while not self._stop.is_set():
@@ -533,7 +540,6 @@ class KeepAliveEngine:
                 break
         drift = (time.time() - wall0) - max(0.5, seconds)
         if drift > self.settings.sleep_jump_threshold:
-            self._sleep_jump = drift
             self.logger.info("检测到系统休眠/唤醒（时钟跳过 %.0f 秒），立即复查网络", drift)
 
     # ---------------- 单次巡检 ---------------- #
@@ -559,10 +565,8 @@ class KeepAliveEngine:
 
         result = self._probe()
         self.last_probe = result
-        self.last_traffic_at = now
         if result.online:
             self._on_online(now, result)
-            self._maybe_heartbeat(now)
             self._maybe_summary(now)
             return "online"
 
@@ -851,21 +855,6 @@ class KeepAliveEngine:
         except Exception as exc:  # noqa: BLE001
             self.logger.debug("WiFi 重连出错：%s", exc)
 
-    def _maybe_heartbeat(self, now: float) -> None:
-        """巡检本身就是心跳；这里只处理"巡检间隔比心跳间隔还长"的情况。"""
-        interval = self.settings.heartbeat_interval
-        if interval <= 0:
-            return
-        if now - self.last_traffic_at < interval:
-            return
-        self.last_heartbeat_at = now
-        self.last_traffic_at = now
-        try:
-            check_endpoint(self.endpoints[0], min(3.0, self.settings.probe_timeout))
-        except Exception:  # noqa: BLE001
-            pass
-        self.logger.debug("已发送保活心跳（%s）", self.endpoints[0].name)
-
     def _maybe_summary(self, now: float) -> None:
         if now - self.last_summary_at < self.settings.log_summary_minutes * 60:
             return
@@ -1076,7 +1065,7 @@ def _pid_alive(pid: Any) -> bool:
     if pid <= 0:
         return False
     try:
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = _kernel32()
         handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             return False
@@ -1147,7 +1136,7 @@ def run_watch(cfg: dict, logger, *, config_path: str | None = None,
 
 
 def _install_signal_handlers(engine: KeepAliveEngine, tray) -> None:
-    def handler(signum, _frame):
+    def handler(_signum, _frame):
         engine.request("stop")
         if tray is not None:
             tray.stop()

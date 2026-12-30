@@ -451,7 +451,7 @@ def _browser_login(cfg: dict, logger, args) -> tuple[object | None, bool, str, b
 
     # 流程是"打开登录页 → 填好 → 自动点登录"，所以用可见窗口
     force_visible = args.browser or mode in ("visible", "auto")
-    ok, message, session, *extra = browser_mod.login_via_browser(
+    ok, message, session, *_extra = browser_mod.login_via_browser(
         cfg, logger, visible=force_visible)
     if ok:
         return session, True, message, True

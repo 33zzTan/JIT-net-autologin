@@ -103,3 +103,20 @@ def test_startup_legacy_task_state_and_disable() -> None:
             ["/Change", "/TN", "JIT-Campus-AutoLogin", "/DISABLE"],
             ["/Change", "/TN", "JIT-Campus-KeepAlive", "/DISABLE"],
         ], sch_calls
+
+
+def test_startup_running_but_disabled_task_is_off() -> None:
+    """旧任务进程还在运行、但计划任务已禁用时，开关应显示为关。"""
+
+    def fake_ps(script: str, **kwargs):
+        return 0, json.dumps([
+            {"name": "JIT-Campus-KeepAlive", "state": "Running", "enabled": False},
+        ])
+
+    with tempfile.TemporaryDirectory() as tmp:
+        mgr = startup.StartupManager(
+            app_dir=ROOT, startup_dir_path=os.path.join(tmp, "Startup"),
+            frozen=False, executable=r"D:\python\pythonw.exe",
+            run_ps=fake_ps, legacy_tasks=("JIT-Campus-KeepAlive",),
+        )
+        assert mgr.state()["enabled"] is False

@@ -36,31 +36,38 @@ class CDPClient:
             path += "?" + parsed.query
 
         sock = socket.create_connection((host, port), timeout=self.timeout)
-        sock.settimeout(self.timeout)
-        key = base64.b64encode(os.urandom(16)).decode()
-        handshake = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n"
-            "\r\n"
-        )
-        sock.sendall(handshake.encode())
+        try:
+            sock.settimeout(self.timeout)
+            key = base64.b64encode(os.urandom(16)).decode()
+            handshake = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: {host}:{port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n"
+                "\r\n"
+            )
+            sock.sendall(handshake.encode())
 
-        data = b""
-        while b"\r\n\r\n" not in data:
-            chunk = sock.recv(4096)
-            if not chunk:
-                raise CDPError("WebSocket 握手时连接被关闭")
-            data += chunk
-        head, _, rest = data.partition(b"\r\n\r\n")
-        status_line = head.split(b"\r\n", 1)[0].decode(errors="replace")
-        if "101" not in status_line:
-            raise CDPError(f"WebSocket 握手失败：{status_line}")
-        self.sock = sock
-        self._buf = rest
+            data = b""
+            while b"\r\n\r\n" not in data:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise CDPError("WebSocket 握手时连接被关闭")
+                data += chunk
+            head, _, rest = data.partition(b"\r\n\r\n")
+            status_line = head.split(b"\r\n", 1)[0].decode(errors="replace")
+            if "101" not in status_line:
+                raise CDPError(f"WebSocket 握手失败：{status_line}")
+            self.sock = sock
+            self._buf = rest
+        except Exception:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            raise
 
     # -- 帧读写 ------------------------------------------------------------ #
     def _recv_exact(self, count: int) -> bytes:
@@ -158,5 +165,5 @@ class CDPClient:
         self.connect()
         return self
 
-    def __exit__(self, *exc_info) -> None:
+    def __exit__(self, *args) -> None:
         self.close()

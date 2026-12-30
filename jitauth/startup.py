@@ -132,11 +132,12 @@ class StartupManager:
             return []
         names = ",".join(_ps_quote(n) for n in self._legacy_tasks)
         script = (
+            "$ProgressPreference = 'SilentlyContinue'\n"
             "$names = @(" + names + ")\n"
             "$out = @()\n"
             "foreach ($n in $names) {\n"
             "  $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue\n"
-            "  if ($t) { $out += [pscustomobject]@{ name = $n; state = $t.State.ToString() } }\n"
+            "  if ($t) { $out += [pscustomobject]@{ name = $n; state = $t.State.ToString(); enabled = [bool]$t.Settings.Enabled } }\n"
             "}\n"
             "$out | ConvertTo-Json -Compress\n"
         )
@@ -164,10 +165,12 @@ class StartupManager:
                 if not isinstance(item, dict):
                     continue
                 state = str(item.get("state") or "Unknown")
+                raw_enabled = item.get("enabled")
                 rows.append({
                     "name": str(item.get("name") or ""),
                     "state": state,
-                    "enabled": state.strip().lower() != "disabled",
+                    "enabled": (bool(raw_enabled) if raw_enabled is not None
+                                else state.strip().lower() != "disabled"),
                 })
         return rows
 

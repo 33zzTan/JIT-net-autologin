@@ -546,12 +546,6 @@ class BrowserSession:
             except Exception:  # noqa: BLE001
                 pass
 
-    def reopen(self, url: str) -> None:
-        """窗口/标签页被关掉后重新打开一个。"""
-        self.reset()
-        self.initial_url = url
-        self.get(url)
-
     def quit(self, force: bool = False) -> None:
         """关闭窗口。CDP 模式下默认**保留**窗口（keep_open）。"""
         if self.driver is not None:
@@ -804,12 +798,20 @@ READBACK_JS = r"""
 return (function () {
   const inputs = Array.from(document.querySelectorAll('input'));
   const pwd = inputs.filter(i => (i.type || '').toLowerCase() === 'password')[0] || null;
-  const texts = inputs.filter(i => ['text','email','tel','search','','number'].includes((i.type || 'text').toLowerCase()));
+  const textTypes = ['text','email','tel','search','','number'];
   let user = null;
   if (pwd) {
-    const i = texts.indexOf(pwd);
-    user = i > 0 ? texts[i - 1] : (texts[0] || null);
-  } else {
+    // 在原始 inputs 里按位置往前找最近的文本输入框；不能拿 pwd 去 texts 里
+    // indexOf（texts 已经把 password 排除了，恒为 -1）。这样登录框前面有
+    // 搜索框时也不会误取搜索框。
+    const pwdIndex = inputs.indexOf(pwd);
+    for (let i = pwdIndex - 1; i >= 0; i--) {
+      const type = (inputs[i].type || 'text').toLowerCase();
+      if (textTypes.includes(type)) { user = inputs[i]; break; }
+    }
+  }
+  if (!user) {
+    const texts = inputs.filter(i => textTypes.includes((i.type || 'text').toLowerCase()));
     user = texts[0] || null;
   }
   return {
@@ -898,8 +900,23 @@ def build_probe_promise(probe_url: str) -> str:
     return PROBE_PROMISE_TEMPLATE.replace("__JIT_PROBE__", json.dumps(probe_url or "", ensure_ascii=False))
 
 
-# 兼容旧引用
-VERIFY_JS = INFO_JS
+_BROWSER_ERROR_RE = re.compile(
+    r"无法访问此网站|无法访问此页面|网页无法打开|该网页无法正常运作|找不到服务器|"
+    r"响应时间过长|连接已重置|已拒绝连接|"
+    r"err_[a-z_]+|dns_probe|"
+    r"404\s*not\s*found|403\s*forbidden|service unavailable|bad gateway|gateway time-?out|"
+    r"维护中|系统维护",
+    re.I,
+)
+
+
+def _is_browser_error_page(verify: dict) -> bool:
+    """判断浏览器是不是停在空白页、连不上错误页或 404/维护页。"""
+    url = str(verify.get("url") or "").strip().lower()
+    if not url or url.startswith(("about:", "chrome-error:", "edge-error:", "data:")):
+        return True
+    text = str(verify.get("title") or "") + " " + str(verify.get("snippet") or "")
+    return bool(_BROWSER_ERROR_RE.search(text))
 
 
 def _is_success(verify: dict | None, cfg: dict) -> tuple[bool, str]:
@@ -913,6 +930,10 @@ def _is_success(verify: dict | None, cfg: dict) -> tuple[bool, str]:
         return True, "页面显示已登录（uid）"
     if re.search(r"密码错误|用户名不存在|已欠费|余额不足|认证失败|登录失败", snippet):
         return False, "门户提示账号或密码错误"
+    # 不能只因为“没有密码框、标题不像登录页”就当成登录成功：Chrome 的
+    # 无法访问此网站 / ERR_CONNECTION_REFUSED / 404 页也满足这个条件。
+    if _is_browser_error_page(verify):
+        return False, "浏览器打开的是错误页/空白页/维护页"
     if re.search(r"认证成功|登录成功|登陆成功|成功|success|注销|logout|已经在线|已在线|欢迎使用", snippet):
         return True, "页面出现成功/已在线提示"
     if not verify.get("hasPassword") and "登录" not in title and "认证" not in title:

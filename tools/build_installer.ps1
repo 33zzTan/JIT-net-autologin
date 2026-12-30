@@ -64,6 +64,19 @@ if (-not $SkipTests) {
     Write-Host '== Running offline test suite =='
     & $Python -m pytest -q --disable-warnings
     if ($LASTEXITCODE -ne 0) { throw "pytest failed (exit $LASTEXITCODE)" }
+
+    # pytest 只收集有 test_* 函数的模块；这些脚本式测试（test_config/test_flow/...）
+    # 有独立的 main()，必须逐个运行，否则 build 门禁会漏掉。
+    Write-Host '== Running every tests\test_*.py script =='
+    $scripts = Get-ChildItem -LiteralPath (Join-Path $Root 'tests') -Filter 'test_*.py' | Sort-Object Name
+    foreach ($script in $scripts) {
+        $output = & $Python $script.FullName 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host ($output | Select-Object -Last 40 | Out-String)
+            throw "script test failed: $($script.Name) (exit $LASTEXITCODE)"
+        }
+    }
+    Write-Host "All $($scripts.Count) script tests passed."
 }
 
 Write-Host '== PyInstaller build =='

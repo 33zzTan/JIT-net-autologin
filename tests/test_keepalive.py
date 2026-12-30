@@ -32,6 +32,7 @@ def check(name: str, cond: bool, detail: str = "") -> None:
     print(f"  {'OK  ' if cond else 'FAIL'} {name}" + (f"  [{detail}]" if detail and not cond else ""))
     if not cond:
         failures.append(f"{name}: {detail}")
+        raise AssertionError(f"{name}: {detail}")
 
 
 # --------------------------------------------------------------------------- #
@@ -305,7 +306,7 @@ def test_state_machine() -> None:
     net.online = False
     net.portal = keepalive.P_ONLINE
     net.portal_reason = "门户显示已登录"
-    for i in range(3):
+    for _ in range(3):
         engine.tick()
         clock.advance(60)
     check("门户在线 → 不重登", net.login_calls == 0, str(net.login_calls))
@@ -319,7 +320,7 @@ def test_state_machine() -> None:
     net.login_message = "门户页面里没有找到登录表单（可能需要浏览器渲染）"
     net.browser_ok = True
     net.browser_message = "页面出现成功/已在线提示"
-    for i in range(3):
+    for _ in range(3):
         engine.tick()
         clock.advance(60)
     check("HTTP 失败后调用了浏览器", net.browser_calls == 1, str(net.browser_calls))
@@ -332,7 +333,7 @@ def test_state_machine() -> None:
     engine = make_engine(net, clock, relogin_engine="browser")
     net.login_ok = False
     net.browser_ok = True
-    for i in range(3):
+    for _ in range(3):
         engine.tick()
         clock.advance(60)
     check("没有尝试 HTTP", net.login_calls == 0, str(net.login_calls))
@@ -345,7 +346,7 @@ def test_state_machine() -> None:
     engine = make_engine(net, clock)
     net.login_ok = False
     net.browser_ok = False
-    for i in range(2):
+    for _ in range(2):
         engine.tick()
         clock.advance(60)
     engine.tick()  # 第 3 次达到阈值：两级都试，都失败 → 排退避
@@ -360,7 +361,7 @@ def test_state_machine() -> None:
     clock = FakeClock()
     engine = make_engine(net, clock)
     net.portal = keepalive.P_UNREACHABLE
-    for i in range(3):
+    for _ in range(3):
         engine.tick()
         clock.advance(60)
     check("门户不可达 → 不重登", net.login_calls == 0, str(net.login_calls))
@@ -372,7 +373,7 @@ def test_state_machine() -> None:
     engine = make_engine(net, clock)
     net.login_ok = False
     net.login_message = "门户返回：密码错误（账号/密码问题，请检查配置）"
-    for i in range(3):
+    for _ in range(3):
         engine.tick()
         clock.advance(60)
     engine.tick()
@@ -421,7 +422,7 @@ def test_state_machine() -> None:
     clock = FakeClock()
     engine = make_engine(net, clock, relogin_flap_threshold=3, relogin_flap_window=600)
     net.portal = keepalive.P_OFFLINE
-    for i in range(4):
+    for _ in range(4):
         # 每次：连续 3 次失败 → 重登成功 → 但马上又被踢下线
         net.online = False
         for _ in range(3):
@@ -443,7 +444,7 @@ def test_state_machine() -> None:
     net = FakeNetwork()
     clock = FakeClock()
     engine = make_engine(net, clock, relogin_enabled=False)
-    for i in range(5):
+    for _ in range(5):
         engine.tick()
         clock.advance(60)
     check("relogin.enabled=false → 从不重登", net.login_calls == 0, str(net.login_calls))

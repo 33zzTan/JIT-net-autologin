@@ -15,6 +15,7 @@ if ROOT not in sys.path:
 from jitauth import __main__ as main_mod  # noqa: E402
 from jitauth import __version__  # noqa: E402
 from jitauth import collect as collect_mod  # noqa: E402
+from jitauth import config as config_mod  # noqa: E402
 from jitauth import keepalive as keepalive_mod  # noqa: E402
 from jitauth import paths as paths_mod  # noqa: E402
 from jitauth import tray as tray_mod  # noqa: E402
@@ -90,9 +91,9 @@ def test_collect_cli_writes_report_and_returns_zero() -> None:
 
 def test_collect_accepts_directory() -> None:
     with tempfile.TemporaryDirectory() as tmp:
-        with patch.object(collect_mod, "_gui_check", return_value=(True, "")):
-            report = collect_mod.write_report(tmp)
         target = collect_mod.report_target(tmp)
+        with patch.object(collect_mod, "_gui_check", return_value=(True, "")):
+            report = collect_mod.write_report(target)
         assert os.path.isfile(target)
         assert report["report_id"]
         assert os.path.dirname(target) == os.path.abspath(tmp)
@@ -128,3 +129,41 @@ def test_packaging_assets_exist() -> None:
     launcher = open(os.path.join(ROOT, "packaging", "launcher.py"), encoding="utf-8").read()
     assert "default_launch_args" in launcher
     assert "sys.stdout is None" in launcher
+
+
+def test_example_config_covers_all_default_keys() -> None:
+    """示例配置和 DEFAULTS 的键要对得上，避免新增配置后忘记写示例。"""
+    example = json.load(open(os.path.join(ROOT, "config.example.json"), encoding="utf-8"))
+
+    def keys(node: dict, prefix: str = "") -> set[str]:
+        out: set[str] = set()
+        for key, value in node.items():
+            if key.startswith("_"):
+                continue
+            full = f"{prefix}.{key}" if prefix else key
+            out.add(full)
+            if isinstance(value, dict):
+                out |= keys(value, full)
+        return out
+
+    default_keys = keys(config_mod.DEFAULTS)
+    example_keys = keys(example)
+    # 示例里用明文 password 展示，password_enc 由设置向导写入，故意不放进示例。
+    default_keys.discard("account.password_enc")
+    assert default_keys == example_keys, {
+        "missing_in_example": sorted(default_keys - example_keys),
+        "extra_in_example": sorted(example_keys - default_keys),
+    }
+
+
+def test_packaging_versions_match_app_version() -> None:
+    parts = [int(x) for x in __version__.split(".")]
+    while len(parts) < 4:
+        parts.append(0)
+    version4 = ".".join(str(x) for x in parts[:4])
+    info = open(os.path.join(ROOT, "packaging", "version_info.txt"), encoding="utf-8").read()
+    assert f"filevers=({parts[0]}, {parts[1]}, {parts[2]}, {parts[3]})" in info
+    assert f"StringStruct('FileVersion', '{__version__}')" in info
+    iss = open(os.path.join(ROOT, "packaging", "installer.iss"), encoding="utf-8").read()
+    assert f'#define MyAppVersion "{__version__}"' in iss
+    assert f'#define MyAppVersion4 "{version4}"' in iss

@@ -141,10 +141,10 @@ def _run_gui(cfg: dict) -> int:
 
         try:
             root.after(0, show)
-            done.wait()
+            done.wait(timeout=300)
         except Exception:  # noqa: BLE001
             return False
-        return result["ok"]
+        return bool(done.is_set() and result["ok"])
 
     def finish_worker(report: dict, doctor: Any) -> None:
         state["running"] = False
@@ -216,7 +216,8 @@ def _run_gui(cfg: dict) -> int:
     root.bind("<Escape>", lambda _e: root.destroy())
     _center(root)
     root.mainloop()
-    return 0
+    report = state.get("report") or {}
+    return 0 if report.get("outcome") == doctor_mod.OUTCOME_RESOLVED else 1
 
 
 def _center(window) -> None:

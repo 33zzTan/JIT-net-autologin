@@ -232,8 +232,6 @@ def main() -> int:
         print("\n== 3c. 浏览器完全不可用时：应用 HTTP 兜底 ==")
         reset_portal()
         cfg = make_cfg()
-        real_spy_cls = BrowserSpy
-
         class DeadBrowser(BrowserSpy):
             def __call__(self, cfg, logger, visible=None, submit=True):
                 self.calls.append({"visible": visible, "submit": submit})

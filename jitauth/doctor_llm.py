@@ -110,12 +110,16 @@ def load_llm_settings(cfg: dict) -> dict[str, Any]:
     enabled = _to_bool(raw.get("enabled", False))
     if str(os.environ.get("JIT_LLM_ENABLED") or "").strip():
         enabled = _to_bool(os.environ.get("JIT_LLM_ENABLED"))
+    # 环境变量优先于 config.json（config.load 会把默认值合进来，不能反过来
+    # 用 raw.get(...) or env，否则默认 base_url/model 永远盖住环境变量）。
+    base_url = str(os.environ.get("JIT_LLM_BASE_URL") or raw.get("base_url")
+                   or "https://api.deepseek.com").strip()
+    model = str(os.environ.get("JIT_LLM_MODEL") or raw.get("model")
+                or "deepseek-chat").strip()
     return {
         "enabled": enabled,
-        "base_url": str(raw.get("base_url") or os.environ.get("JIT_LLM_BASE_URL")
-                        or "https://api.deepseek.com").strip(),
-        "model": str(raw.get("model") or os.environ.get("JIT_LLM_MODEL")
-                     or "deepseek-chat").strip(),
+        "base_url": base_url,
+        "model": model,
         "api_key_env": api_key_env,
         "api_key": api_key,
         "timeout_seconds": max(3.0, _number(raw.get("timeout_seconds", 25), 25)),

@@ -256,7 +256,10 @@ def _run_gui(cfg: dict, cfg_path: str | None) -> int:
                     root.after(0, lambda: set_status(
                         "接口返回成功，但外网还不通（可能只是统计延迟），可以先保存观察。", "#b45309"))
             except Exception as exc:  # noqa: BLE001
-                root.after(0, lambda: set_status(f"测试出错：{exc}", "#b91c1c"))
+                # Python 3 离开 except 后会删掉 exc 变量；必须先取出文本再排到 UI 线程，
+                # 否则 lambda 真正执行时会 NameError（原实现就踩了这个坑）。
+                error_text = str(exc)
+                root.after(0, lambda text=error_text: set_status(f"测试出错：{text}", "#b91c1c"))
             finally:
                 root.after(0, lambda: (btn_test.state(["!disabled"]),
                                        btn_save.state(["!disabled"])))
@@ -296,18 +299,6 @@ def _run_gui(cfg: dict, cfg_path: str | None) -> int:
     root.deiconify()
     root.mainloop()
     return 0 if state["saved"] else 1
-
-def _center(window) -> None:
-    try:
-        window.update_idletasks()
-        width = window.winfo_width() or window.winfo_reqwidth()
-        height = window.winfo_height() or window.winfo_reqheight()
-        x = (window.winfo_screenwidth() - width) // 2
-        y = (window.winfo_screenheight() - height) // 3
-        window.geometry(f"+{x}+{y}")
-    except Exception:  # noqa: BLE001
-        pass
-
 
 # --------------------------------------------------------------------------- #
 # 控制台
